@@ -1,0 +1,157 @@
+package app.vaultstickies
+
+import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.vaultstickies.data.Note
+import app.vaultstickies.data.Vault
+import app.vaultstickies.note.NoteFormat
+import app.vaultstickies.widget.Widgets
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+sealed interface Screen {
+    data object Notes : Screen
+    data object Trash : Screen
+    /** [id] is null for a new note. */
+    data class Editor(val id: String?, val checklist: Boolean = false, val key: Long = System.nanoTime()) : Screen
+}
+
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    val vault = Vault.get(app)
+
+    var hasFolder by mutableStateOf(vault.hasFolder())
+        private set
+    var folderLabel by mutableStateOf(vault.folderLabel)
+        private set
+    var notes by mutableStateOf<List<Note>>(emptyList())
+        private set
+    var trash by mutableStateOf<List<Note>>(emptyList())
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+    var query by mutableStateOf("")
+    var screen by mutableStateOf<Screen>(Screen.Notes)
+
+    /** A request to open floating stickies, handled by the activity (it may need to ask for permission). */
+    data class FloatRequest(val id: String?, val showAll: Boolean = false, val fromLink: Boolean = false)
+    var floatRequest by mutableStateOf<FloatRequest?>(null)
+    fun float(id: String?) { floatRequest = FloatRequest(id) }
+    /** "Note moved to Trash" with Undo: the note's name in the trash. */
+    var undoTrash by mutableStateOf<String?>(null)
+
+    private var purged = false
+
+    fun pickedFolder(uri: Uri) = viewModelScope.launch {
+        runCatching { vault.setFolder(uri) }
+            .onSuccess { folderLabel = it; hasFolder = true; refresh(); Widgets.refreshAll(getApplication()) }
+            .onFailure { error = "Couldn't use that folder: ${it.message}" }
+    }
+
+    /** Keeps notes in the app's own storage (no Obsidian needed). */
+    fun useAppStorage() = viewModelScope.launch {
+        runCatching { vault.useAppStorage() }
+            .onSuccess { folderLabel = it; hasFolder = true; screen = Screen.Notes; refresh(); Widgets.refreshAll(getApplication()) }
+            .onFailure { error = "Couldn't use app storage: ${it.message}" }
+    }
+
+    fun refresh() {
+        if (!vault.hasFolder()) { hasFolder = false; return }
+        viewModelScope.launch {
+            loading = true
+            runCatching {
+                if (!purged) { purged = true; vault.purgeOldTrash(); vault.ensureMarker() }
+                notes = vault.list()
+                if (screen == Screen.Trash) trash = vault.listTrash()
+            }.onFailure { error = "Couldn't read notes: ${it.message}" }
+            loading = false
+        }
+    }
+
+    fun visibleNotes(): List<Note> {
+        val q = query.trim()
+        if (q.isEmpty()) return notes
+        return notes.filter { it.body.contains(q, ignoreCase = true) || it.id.contains(q, ignoreCase = true) }
+    }
+
+    /** Runs a change, then reloads the list and the widgets. Survives leaving the screen. */
+    private fun mutate(block: suspend () -> Unit) = viewModelScope.launch {
+        withContext(NonCancellable) {
+            runCatching { block() }.onFailure { error = it.message ?: "Something went wrong" }
+            runCatching { notes = vault.list(); if (screen == Screen.Trash) trash = vault.listTrash() }
+            Widgets.refreshAll(getApplication())
+        }
+    }
+
+    fun openTrash() {
+        screen = Screen.Trash
+        viewModelScope.launch { runCatching { trash = vault.listTrash() } }
+    }
+
+    fun setPinned(id: String, pinned: Boolean) = mutate { vault.setPinned(id, pinned) }
+
+    /**
+     * Saves the board after a drag: the new card order, and the moved note's
+     * pin state when it was dropped in the other section.
+     */
+    fun reorder(board: List<Note>, moved: String, pinned: Boolean) {
+        vault.saveOrder(board.map { it.id })
+        val before = notes.firstOrNull { it.id == moved }?.pinned
+        notes = board
+        if (before != null && before != pinned) setPinned(moved, pinned)
+        else viewModelScope.launch { Widgets.refreshAll(getApplication()) }
+    }
+    fun toggleTask(id: String, line: Int, text: String) = mutate { vault.toggleTask(id, line, text) }
+    fun delete(id: String) = mutate { undoTrash = vault.delete(id) }
+    fun setColor(id: String, color: String) = mutate { vault.setColor(id, color) }
+    fun undoDelete() {
+        val t = undoTrash ?: return
+        undoTrash = null
+        mutate { vault.restore(t) }
+    }
+    fun restore(id: String) = mutate { vault.restore(id) }
+    fun deleteForever(id: String) = mutate { vault.deleteForever(id) }
+    fun emptyTrash() = mutate { vault.emptyTrash() }
+
+    /** The note an editor is showing; its id changes when the note is created or renamed. */
+    class EditorHandle(@Volatile var id: String?) {
+        @Volatile var createdHere = id == null
+    }
+
+    private val saveLock = Mutex()
+
+    /**
+     * Saves an editor's note. Creates the file for a new note once it has text;
+     * on [finalize] (leaving the editor) a note created here and left empty is removed.
+     */
+    fun saveNote(h: EditorHandle, body: String, color: String, pinned: Boolean, finalize: Boolean) = mutate {
+        saveLock.withLock {
+            val id = h.id
+            if (id == null) {
+                if (NoteFormat.isEffectivelyEmpty(body)) return@withLock
+                val nid = vault.create(color, body)
+                if (pinned) vault.setPinned(nid, true)
+                h.id = nid
+            } else if (finalize && h.createdHere && NoteFormat.isEffectivelyEmpty(body)) {
+                vault.delete(id, discardIfEmpty = true)
+                h.id = null
+            } else {
+                h.id = vault.save(id, body, color, finalize)
+            }
+        }
+    }
+
+    fun setPinned(h: EditorHandle, pinned: Boolean) = mutate { saveLock.withLock { h.id?.let { vault.setPinned(it, pinned) } } }
+
+    fun delete(h: EditorHandle) = mutate {
+        saveLock.withLock { h.id?.let { undoTrash = vault.delete(it, discardIfEmpty = h.createdHere) }; h.id = null }
+    }
+}

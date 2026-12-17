@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Vault Stickies</string>
+    <string name="choose_note">Choose a note</string>
+    <string name="widget_list">Stickies</string>
+    <string name="widget_single">Sticky note</string>
+    <string name="widget_list_desc">Pinned and recent notes; tick checklists right here</string>
+    <string name="widget_single_desc">One note on your home screen</string>
+</resources>

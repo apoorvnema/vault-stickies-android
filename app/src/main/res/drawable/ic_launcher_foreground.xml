@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A yellow sticky note with a folded corner and two lines of text. -->
+    <path android:fillColor="#FFE66E" android:pathData="M32,30h44v32l-14,16h-30z"/>
+    <path android:fillColor="#E8C94A" android:pathData="M76,62h-14v16z"/>
+    <path android:fillColor="#8A6D00" android:pathData="M39,42h30v4h-30zM39,52h22v4h-22z"/>
+</vector>

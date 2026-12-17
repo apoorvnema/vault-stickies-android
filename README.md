@@ -1,0 +1,137 @@
+# Vault Stickies for Android
+
+Sticky notes on your phone, stored as plain Markdown in your Obsidian vault.
+It is the Android companion of the Vault Stickies desktop app: both read and
+write the same files, so notes show up everywhere after your vault syncs.
+
+Open source under the MIT license. No account, no tracking. The only network use is fetching link previews.
+
+## Features
+
+- Keep-style board: colored note cards in **Pinned** and **Others** sections,
+  search, and a **Take a note…** bar (with a checklist shortcut). Each card has
+  a pin button and its edit time; long-press a card for colors, Pin and Delete.
+  Deleting shows **Undo**.
+- Drag to reorder, like the desktop board: long-press a card and move it.
+  Drop it in the other section to pin or unpin it. New and edited notes go to
+  the top. The order is kept on this phone only, as the desktop keeps its own.
+- Live Markdown editor, like the desktop sticky: markers such as `**` and `~~`
+  are hidden and show (faded) only where the cursor is.
+  - Type `[] `, `- `, `# `, `## `, `### ` or `---` at the start of a line.
+  - Type `/` for the menu: Text, Heading 1–3, Bulleted list, Checklist,
+    Divider, Markdown source.
+  - Format bar: bold, italic, strike, highlight, code, bullet, checklist,
+    outdent/indent, Markdown source. Ctrl+B/I/T/H/L/M work on a keyboard.
+  - Enter continues a list; Enter on an empty item ends it; Backspace at the
+    start removes the box, bullet or heading.
+  - A pasted link becomes a preview card and is saved as `[Page title](url)`.
+- Floating stickies, like the desktop: a note in its own small window over
+  other apps. Open one from a card's long-press menu or the editor's ⋮ menu
+  (**Open as sticky**), or ⋮ → **New sticky** / **Show stickies** on the board.
+  - Drag the title bar to move it; drag the bottom-right corner to resize it.
+  - **−** (or double-tap the title) rolls it up to its title bar.
+  - **+** opens a new sticky, the pin pins the note, **⋮** has colors,
+    **Notes list** and **Delete note**, **×** closes the window (the note stays).
+  - Tap the text to type; tap outside to give the keyboard back to the app
+    behind it. The same live editor and format bar as in the app; it saves
+    as you type.
+  - Open stickies, their places and sizes are remembered. While any are
+    open, a quiet notification offers **Hide stickies**.
+  - Needs **Display over other apps**: the app asks the first time and sends
+    you to the setting. Without it, notes open in the app instead.
+- Seven colors (yellow, green, pink, purple, blue, gray, charcoal), pinning,
+  and a Trash (`<folder>/.trash`, emptied after 30 days).
+- Home-screen widgets (Jetpack Glance):
+  - **Stickies**: notes in their colors. When you add it, choose **All
+    notes**, **Pinned notes only** or **Unpinned notes only**; tap the title
+    later to change it. Tick checklist items in the widget, tap **+** for a new
+    note, tap a note to open it.
+  - **Sticky note**: one note you pick, like Keep's single-note widget.
+- Works with the **Vault Stickies Bridge** Obsidian plugin: in Obsidian on the
+  phone, **Open Stickies**, **New sticky** and **Open as sticky** open this
+  app. The app leaves a `.stickies.json` marker in a picked folder (only if
+  the desktop app hasn't) so the plugin finds it. Remotely Save does not sync
+  plugins: copy `.obsidian/plugins/vault-stickies-bridge` to the phone's vault
+  and turn it on under Community plugins.
+
+## Setup
+
+1. Install the APK (see below) and open **Vault Stickies**.
+2. Choose where notes live:
+   - **Use app storage** (works without Obsidian): notes stay in the app's own folder.
+   - **Pick a folder**: for example your vault's `Sticky` folder. Picking the
+     vault folder itself also works: its `Sticky` folder is used.
+3. Long-press the home screen → Widgets → Vault Stickies to add a widget.
+
+The file format is the same either way. Android keeps the folder permission,
+so you pick it only once. Switch from the ⋮ menu (**Pick a folder** / **Use app storage**).
+
+## Links
+
+The app opens `vaultstickies://` links (used by the Vault Stickies Bridge Obsidian plugin):
+
+| Link | Opens |
+| --- | --- |
+| `vaultstickies://board` | the note list |
+| `vaultstickies://show` | the stickies that were open, floating |
+| `vaultstickies://new` | a new floating sticky |
+| `vaultstickies://open?note=My%20Note.md` | that note as a floating sticky |
+
+`show`, `new` and `open` float over the app you came from when **Display over
+other apps** is on; otherwise they open in the app.
+
+Sync is left to your vault sync (for example Obsidian with Remotely Save).
+The app reloads notes whenever you open it; widgets reload when you change a
+note, when you tap ↻, and every 30 minutes.
+
+## Note format
+
+Same as the desktop app. One `<title>.md` per note:
+
+```markdown
+---
+color: yellow
+cssclasses: [sticky, sticky-yellow]
+created: 2026-12-17 09:30
+updated: 2026-12-17 09:42
+pinned: true
+tags: [sticky]
+---
+
+Groceries
+- [ ] milk
+- [x] eggs
+```
+
+Other frontmatter keys and the trailing
+`%% auto-links:start %% … %% auto-links:end %%` block are kept unchanged.
+
+## Build
+
+Needs JDK 17 and the Android SDK (platform 35).
+
+```powershell
+.\gradlew.bat testDebugUnitTest assembleDebug
+```
+
+The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
+
+To check the format code against a real folder of notes (prints counts only):
+
+```powershell
+$env:VAULT_STICKY_DIR = "C:\path\to\Vault\Sticky"; .\gradlew.bat testDebugUnitTest --rerun-tasks
+```
+
+## Install on a phone
+
+- With USB debugging on: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
+- Or copy the APK to the phone and open it (allow installs from that app when asked).
+
+## Code map
+
+- `note/NoteFormat.kt`: parse/compose, frontmatter edits (mirrors the desktop `lib.rs`)
+- `data/Vault.kt`, `data/Store.kt`: note operations over app storage or a SAF folder, trash
+- `DeepLink.kt`: `vaultstickies://` link parsing
+- `ui/`: Compose screens (board, editor, trash)
+- `float/`: floating stickies (overlay windows in a foreground service)
+- `widget/`: Glance widgets and the checkbox action
