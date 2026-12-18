@@ -20,7 +20,25 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Rust for Android
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Rust tests
+        working-directory: rust
+        run: cargo test
+      - name: WebDAV server for the sync tests
+        run: |
+          pip install wsgidav cheroot
+          mkdir -p "$RUNNER_TEMP/dav"
+          wsgidav --host 127.0.0.1 --port 8091 --root "$RUNNER_TEMP/dav" --auth anonymous > "$RUNNER_TEMP/dav.log" 2>&1 &
+          sleep 3
       - name: Unit tests and debug APK
+        env:
+          VS_WEBDAV_URL: http://127.0.0.1:8091
         run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -49,6 +67,13 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+      - name: Rust for Android
+        run: |
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
       - name: Signed release APK
         if: env.KEYSTORE_B64 != ''
         env:

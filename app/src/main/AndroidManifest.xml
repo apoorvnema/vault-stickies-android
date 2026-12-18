@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Only for link preview cards (page title, description, image). -->
+    <!-- Link preview cards, update checks and syncing notes with a WebDAV or S3 server. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Floating stickies: windows over other apps, kept by a foreground service. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -11,6 +11,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

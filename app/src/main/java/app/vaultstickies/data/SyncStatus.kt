@@ -5,8 +5,9 @@ import java.util.Date
 import kotlin.math.roundToLong
 
 /**
- * `.stickies-sync.json`, written by the Vault Stickies Bridge Obsidian plugin
- * after every Remotely Save run. Times are epoch milliseconds.
+ * How the last sync went. Either `.stickies-sync.json`, written by the Vault
+ * Stickies Bridge Obsidian plugin after every Remotely Save run, or ([app])
+ * the app's own sync with a server. Times are epoch milliseconds.
  */
 data class SyncStatus(
     val vault: String?,
@@ -14,6 +15,10 @@ data class SyncStatus(
     val lastOk: Long?,
     val lastError: Long?,
     val updated: Long?,
+    /** The app syncs by itself (no Obsidian involved). */
+    val app: Boolean = false,
+    /** The last error, or a note such as "Kept both versions…". */
+    val message: String? = null,
 ) {
     companion object {
         const val FILE = ".stickies-sync.json"

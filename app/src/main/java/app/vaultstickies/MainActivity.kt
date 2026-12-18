@@ -49,6 +49,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { vm.refresh() }
         }
+        // The app's own sync (when set up): at once, then a quick check every 30 s.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.syncWhileOpen() }
+        }
 
         setContent {
             StickiesTheme {

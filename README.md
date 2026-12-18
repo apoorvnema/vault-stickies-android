@@ -4,7 +4,7 @@ Sticky notes on your phone, stored as plain Markdown in your Obsidian vault.
 It is the Android companion of the [Vault Stickies desktop app](https://github.com/apoorvnema/vault-stickies): both read and
 write the same files, so notes show up everywhere after your vault syncs.
 
-Open source under the MIT license. No account, no tracking. Network use: link previews, and checking GitHub releases for updates.
+Open source under the MIT license. No account, no tracking. Network use: link previews, checking GitHub releases for updates, and syncing with your own server if you set that up.
 
 ## Features
 
@@ -40,7 +40,21 @@ Open source under the MIT license. No account, no tracking. Network use: link pr
     open, a quiet notification offers **Hide stickies**.
   - Needs **Display over other apps**: the app asks the first time and sends
     you to the setting. Without it, notes open in the app instead.
-- Sync with Obsidian, as on the desktop: when the notes are in a vault with
+- Sync by itself with your own WebDAV or S3 server (Settings → Sync), without
+  Obsidian: Nextcloud, Koofr, any WebDAV, AWS S3, Cloudflare R2, MinIO…
+  It writes the same format as Obsidian's **Remotely Sync** plugin (same paths,
+  same end-to-end encryption, same deletion records), so the app, the desktop
+  app and Obsidian can all share one server. Paste Remotely Sync's *Export
+  settings* link to fill the form in one go.
+  - A note you edit syncs about 2 s later; while the app is open it checks
+    the server every 30 s; in the background every 15 min (Android's minimum).
+  - Edits made on two devices to different parts of a note merge; when they
+    clash, both versions are kept (`Title (conflict Pixel 9 …).md`). A note
+    deleted on another device goes to Trash here; an edit wins over a delete.
+  - Notes in app storage go to `Vault Stickies/Sticky` on the server; a picked
+    `MyVault/Sticky` folder goes to `MyVault/Sticky`, where Remotely Sync puts it.
+  - Passwords are encrypted with a key kept in Android Keystore.
+- Or sync through Obsidian, as on the desktop: when the notes are in a vault with
   the [Vault Stickies Bridge](https://github.com/apoorvnema/vault-stickies-obsidian)
   plugin (1.1.0 or later) and Remotely Save, the search bar shows **Synced 5 min
   ago** (or **Sync failed …** / **Syncing…**). Tap it, or pull the list down,
@@ -96,8 +110,8 @@ The app opens `vaultstickies://` links (used by the Vault Stickies Bridge Obsidi
 `show`, `new` and `open` float over the app you came from when **Display over
 other apps** is on; otherwise they open in the app.
 
-Sync is left to your vault sync (for example Obsidian with Remotely Save).
-The app reloads notes whenever you open it; widgets reload when you change a
+Without Settings → Sync, syncing is left to your vault sync (for example
+Obsidian with Remotely Save). The app reloads notes whenever you open it; widgets reload when you change a
 note, when you tap ↻, and every 30 minutes.
 
 ## Note format
@@ -124,11 +138,20 @@ Other frontmatter keys and the trailing
 
 ## Build
 
-Needs JDK 17 and the Android SDK (platform 35).
+Needs JDK 17, the Android SDK (platform 35) with an NDK, and Rust: the sync
+engine in `rust/` (the desktop app's `vault-stickies-sync`, wrapped for Kotlin
+with UniFFI) is built by Gradle.
 
 ```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
 .\gradlew.bat testDebugUnitTest assembleDebug
 ```
+
+`-PrustAbis=arm64-v8a` builds for one ABI only (quicker while developing).
+The JVM tests load the engine built for your machine; with `VS_WEBDAV_URL`
+set (for example `wsgidav --port 8091 --root dav --auth anonymous`) they also
+sync two folders through that server.
 
 The APK is at `app/build/outputs/apk/debug/app-debug.apk`.
 
@@ -149,6 +172,8 @@ $env:VAULT_STICKY_DIR = "C:\path\to\Vault\Sticky"; .\gradlew.bat testDebugUnitTe
 
 - `note/NoteFormat.kt`: parse/compose, frontmatter edits (mirrors the desktop `lib.rs`)
 - `data/Vault.kt`, `data/Store.kt`: note operations over app storage or a SAF folder, trash
+- `sync/`: the app's own sync: settings and Keystore secrets, WorkManager scheduling, the folder handed to the engine
+- `rust/`: Kotlin bindings (UniFFI) for the shared Rust sync engine
 - `DeepLink.kt`: `vaultstickies://` link parsing
 - `ui/`: Compose screens (board, editor, trash)
 - `float/`: floating stickies (overlay windows in a foreground service)

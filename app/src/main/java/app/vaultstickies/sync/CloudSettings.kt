@@ -1,0 +1,131 @@
+package app.vaultstickies.sync
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * The sync settings, as the Settings screen edits them. Passwords are not in
+ * here: they live in [Secrets], encrypted with a key kept in Android Keystore.
+ */
+data class CloudSettings(
+    val enabled: Boolean = false,
+    /** "webdav" or "s3". */
+    val backend: String = "webdav",
+    val webdavUrl: String = "",
+    val webdavUser: String = "",
+    /** Folder on the server holding the vault (Remotely Sync's base dir); empty = the vault's name. */
+    val remoteDir: String = "",
+    val s3Endpoint: String = "",
+    val s3Region: String = "",
+    val s3Bucket: String = "",
+    val s3KeyId: String = "",
+    val s3PathStyle: Boolean = false,
+    /** The notes folder inside the vault; empty = guessed from the picked folder. */
+    val vaultPath: String = "",
+    /** Names conflict copies; empty = the phone's model. */
+    val device: String = "",
+) {
+    companion object {
+        private const val PREFS = "cloud"
+
+        fun prefs(c: Context): SharedPreferences = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+        fun load(c: Context): CloudSettings = prefs(c).let { p ->
+            CloudSettings(
+                enabled = p.getBoolean("enabled", false),
+                backend = p.getString("backend", "webdav") ?: "webdav",
+                webdavUrl = p.getString("webdav_url", "").orEmpty(),
+                webdavUser = p.getString("webdav_user", "").orEmpty(),
+                remoteDir = p.getString("remote_dir", "").orEmpty(),
+                s3Endpoint = p.getString("s3_endpoint", "").orEmpty(),
+                s3Region = p.getString("s3_region", "").orEmpty(),
+                s3Bucket = p.getString("s3_bucket", "").orEmpty(),
+                s3KeyId = p.getString("s3_key_id", "").orEmpty(),
+                s3PathStyle = p.getBoolean("s3_path_style", false),
+                vaultPath = p.getString("vault_path", "").orEmpty(),
+                device = p.getString("device", "").orEmpty(),
+            )
+        }
+
+        fun defaultDevice(): String = listOf(Build.MANUFACTURER, Build.MODEL)
+            .filter { !it.isNullOrBlank() }
+            .let { if (it.size == 2 && it[1].startsWith(it[0], ignoreCase = true)) listOf(it[1]) else it }
+            .joinToString(" ").ifBlank { "Android" }
+    }
+
+    fun save(c: Context) {
+        prefs(c).edit()
+            .putBoolean("enabled", enabled)
+            .putString("backend", backend)
+            .putString("webdav_url", webdavUrl.trim())
+            .putString("webdav_user", webdavUser.trim())
+            .putString("remote_dir", remoteDir.trim())
+            .putString("s3_endpoint", s3Endpoint.trim())
+            .putString("s3_region", s3Region.trim())
+            .putString("s3_bucket", s3Bucket.trim())
+            .putString("s3_key_id", s3KeyId.trim())
+            .putBoolean("s3_path_style", s3PathStyle)
+            .putString("vault_path", vaultPath.trim())
+            .putString("device", device.trim())
+            .apply()
+    }
+}
+
+/**
+ * Passwords for sync: the WebDAV password, the S3 secret key and Remotely
+ * Sync's encryption password. Each is encrypted with AES-GCM under a key that
+ * never leaves Android Keystore.
+ */
+object Secrets {
+    const val WEBDAV = "webdav_password"
+    const val S3 = "s3_secret"
+    const val E2E = "e2e_password"
+
+    private const val ALIAS = "vault-stickies-sync"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    private fun prefs(c: Context) = c.getSharedPreferences("cloud_secrets", Context.MODE_PRIVATE)
+
+    fun get(c: Context, name: String): String {
+        val stored = prefs(c).getString(name, null) ?: return ""
+        return runCatching {
+            val raw = Base64.decode(stored, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12))
+            String(cipher.doFinal(raw, 12, raw.size - 12), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+
+    fun has(c: Context, name: String) = prefs(c).contains(name)
+
+    /** An empty [value] removes the secret. */
+    fun set(c: Context, name: String, value: String) {
+        if (value.isEmpty()) { prefs(c).edit().remove(name).apply(); return }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val out = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs(c).edit().putString(name, Base64.encodeToString(out, Base64.NO_WRAP)).apply()
+    }
+}

@@ -1,0 +1,403 @@
+//! Kotlin bindings for the Vault Stickies sync engine (`vault-stickies-sync`).
+//!
+//! The Android app calls these functions on a background thread. Notes in a
+//! folder picked through the Storage Access Framework are reached through
+//! [`NoteFolder`], which Kotlin implements; notes in the app's own storage are
+//! read directly from disk ([`sync_dir`]).
+
+use std::path::Path;
+use std::sync::Arc;
+
+use vault_stickies_sync::setup::{self, RemoteSettings as CoreRemote};
+use vault_stickies_sync::{LocalEntry, LocalStore, Remote, SyncConfig, SyncError, SyncReport, SyncState};
+
+uniffi::setup_scaffolding!();
+
+// ---------------------------------------------------------------- errors
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum SyncException {
+    /// No connection, timeouts: worth retrying later, quietly.
+    #[error("{msg}")]
+    Offline { msg: String },
+    /// The server refused the login, or the encryption password is wrong.
+    #[error("{msg}")]
+    Auth { msg: String },
+    /// Something in the settings is missing or wrong.
+    #[error("{msg}")]
+    Settings { msg: String },
+    #[error("{msg}")]
+    Failed { msg: String },
+}
+
+impl From<SyncError> for SyncException {
+    fn from(e: SyncError) -> Self {
+        let msg = e.to_string();
+        match e {
+            SyncError::Network(_) => SyncException::Offline { msg },
+            SyncError::Http { status: 401 | 403, .. } => SyncException::Auth {
+                msg: "The server refused the login. Check the username and password.".into(),
+            },
+            SyncError::WrongPassword => SyncException::Auth { msg },
+            SyncError::RemoteLooksEmpty(_) => SyncException::Settings { msg },
+            _ => SyncException::Failed { msg },
+        }
+    }
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for SyncException {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        SyncException::Failed { msg: e.reason }
+    }
+}
+
+fn settings_err(msg: String) -> SyncException {
+    SyncException::Settings { msg }
+}
+
+// ---------------------------------------------------------------- the notes folder
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LocalFile {
+    pub name: String,
+    pub size: u64,
+    /// Milliseconds since the epoch.
+    pub mtime: i64,
+}
+
+/// The notes folder, implemented in Kotlin (Storage Access Framework).
+/// Names are file names in the folder, such as `Groceries.md`.
+#[uniffi::export(with_foreign)]
+pub trait NoteFolder: Send + Sync {
+    /// Top-level `.md` files (others are ignored anyway).
+    fn list(&self) -> Result<Vec<LocalFile>, SyncException>;
+    fn read(&self, name: String) -> Result<Vec<u8>, SyncException>;
+    /// Creates or replaces the file.
+    fn write(&self, name: String, data: Vec<u8>) -> Result<LocalFile, SyncException>;
+    /// Moves the note to the folder's `.trash`, as deleting a note in the app does.
+    fn trash(&self, name: String) -> Result<(), SyncException>;
+    fn stat(&self, name: String) -> Option<LocalFile>;
+}
+
+struct ForeignStore(Arc<dyn NoteFolder>);
+
+fn io_err(e: SyncException) -> SyncError {
+    SyncError::Other(format!("notes folder: {e}"))
+}
+
+fn entry(f: LocalFile) -> LocalEntry {
+    LocalEntry { name: f.name, size: f.size, mtime: f.mtime }
+}
+
+impl LocalStore for ForeignStore {
+    fn list(&self) -> vault_stickies_sync::Result<Vec<LocalEntry>> {
+        Ok(self.0.list().map_err(io_err)?.into_iter().map(entry).collect())
+    }
+    fn read(&self, name: &str) -> vault_stickies_sync::Result<Vec<u8>> {
+        self.0.read(name.to_string()).map_err(io_err)
+    }
+    fn write(&self, name: &str, data: &[u8]) -> vault_stickies_sync::Result<LocalEntry> {
+        self.0.write(name.to_string(), data.to_vec()).map(entry).map_err(io_err)
+    }
+    fn trash(&self, name: &str) -> vault_stickies_sync::Result<()> {
+        self.0.trash(name.to_string()).map_err(io_err)
+    }
+    fn exists(&self, name: &str) -> bool {
+        self.0.stat(name.to_string()).is_some()
+    }
+    fn stat(&self, name: &str) -> Option<LocalEntry> {
+        self.0.stat(name.to_string()).map(entry)
+    }
+}
+
+// ---------------------------------------------------------------- settings
+
+/// A remote as the settings screen describes it, passwords included.
+#[derive(Debug, Clone, Default, uniffi::Record)]
+pub struct RemoteSettings {
+    /// "webdav" or "s3".
+    pub backend: String,
+    pub webdav_url: String,
+    pub webdav_user: String,
+    pub webdav_password: String,
+    /// Folder on the server holding the vault (Remotely Sync's base dir).
+    pub webdav_dir: String,
+    pub s3_endpoint: String,
+    pub s3_region: String,
+    pub s3_bucket: String,
+    pub s3_key_id: String,
+    pub s3_secret: String,
+    pub s3_path_style: bool,
+}
+
+impl From<RemoteSettings> for CoreRemote {
+    fn from(r: RemoteSettings) -> Self {
+        CoreRemote {
+            backend: r.backend,
+            webdav_url: r.webdav_url,
+            webdav_user: r.webdav_user,
+            webdav_password: r.webdav_password,
+            webdav_dir: r.webdav_dir,
+            s3_endpoint: r.s3_endpoint,
+            s3_region: r.s3_region,
+            s3_bucket: r.s3_bucket,
+            s3_key_id: r.s3_key_id,
+            s3_secret: r.s3_secret,
+            s3_path_style: r.s3_path_style,
+        }
+    }
+}
+
+impl From<CoreRemote> for RemoteSettings {
+    fn from(r: CoreRemote) -> Self {
+        RemoteSettings {
+            backend: r.backend,
+            webdav_url: r.webdav_url,
+            webdav_user: r.webdav_user,
+            webdav_password: r.webdav_password,
+            webdav_dir: r.webdav_dir,
+            s3_endpoint: r.s3_endpoint,
+            s3_region: r.s3_region,
+            s3_bucket: r.s3_bucket,
+            s3_key_id: r.s3_key_id,
+            s3_secret: r.s3_secret,
+            s3_path_style: r.s3_path_style,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncOptions {
+    /// The notes folder's path inside the vault, e.g. "Sticky".
+    pub vault_path: String,
+    /// Remotely Sync's encryption password; empty for none.
+    pub e2e_password: String,
+    /// Names conflict copies, e.g. "Pixel 9".
+    pub device: String,
+    /// Identifies the local folder. When it changes, the sync starts over
+    /// instead of taking a different folder's notes as deleted.
+    pub local_id: String,
+}
+
+fn job(remote: RemoteSettings, opts: &SyncOptions) -> Result<(Box<dyn Remote>, SyncConfig), SyncException> {
+    let (r, id) = setup::build_remote(&remote.into()).map_err(settings_err)?;
+    let cfg = SyncConfig::new(&opts.vault_path, &opts.e2e_password, &opts.device, &format!("{id}|{}", opts.local_id));
+    Ok((r, cfg))
+}
+
+// ---------------------------------------------------------------- results
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SyncResult {
+    pub uploaded: Vec<String>,
+    pub downloaded: Vec<String>,
+    /// Deleted on another device; moved to `.trash` here.
+    pub trashed: Vec<String>,
+    pub deleted_remote: Vec<String>,
+    pub merged: Vec<String>,
+    /// Conflict copies made.
+    pub conflicts: Vec<String>,
+    /// Notes on this device changed: refresh the board and widgets.
+    pub changed_local: bool,
+    /// A short note for the user, when there is something to say.
+    pub summary: Option<String>,
+    pub finished_at: i64,
+}
+
+fn result(r: SyncReport) -> SyncResult {
+    let mut parts = Vec::new();
+    if !r.conflicts.is_empty() {
+        parts.push(format!("Kept both versions of a note edited in two places: {}", r.conflicts.join(", ")));
+    }
+    if !r.trashed_local.is_empty() {
+        parts.push(format!("Moved to Trash (deleted on another device): {}", r.trashed_local.join(", ")));
+    }
+    SyncResult {
+        changed_local: r.changed_local(),
+        uploaded: r.uploaded,
+        downloaded: r.downloaded,
+        trashed: r.trashed_local,
+        deleted_remote: r.deleted_remote,
+        merged: r.merged,
+        conflicts: r.conflicts,
+        summary: if parts.is_empty() { None } else { Some(parts.join(". ")) },
+        finished_at: now_ms(),
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+fn run(store: &dyn LocalStore, remote: RemoteSettings, opts: SyncOptions, state_path: &str) -> Result<SyncResult, SyncException> {
+    let (r, cfg) = job(remote, &opts)?;
+    let path = Path::new(state_path);
+    let mut state = SyncState::load(path).map_err(SyncException::from)?;
+    let res = vault_stickies_sync::sync(store, &*r, &cfg, &mut state);
+    // Saved even after an error: what did sync is remembered.
+    state.save(path).map_err(SyncException::from)?;
+    Ok(result(res?))
+}
+
+// ---------------------------------------------------------------- exported functions
+
+/// Syncs a folder reached through Kotlin (a picked SAF folder).
+#[uniffi::export]
+pub fn sync_folder(folder: Arc<dyn NoteFolder>, remote: RemoteSettings, opts: SyncOptions, state_path: String) -> Result<SyncResult, SyncException> {
+    run(&ForeignStore(folder), remote, opts, &state_path)
+}
+
+/// Syncs a plain directory (the app's own storage).
+#[uniffi::export]
+pub fn sync_dir(dir: String, remote: RemoteSettings, opts: SyncOptions, state_path: String) -> Result<SyncResult, SyncException> {
+    run(&vault_stickies_sync::FsStore::new(dir), remote, opts, &state_path)
+}
+
+/// One cheap request: is there anything new on the remote since the last sync?
+#[uniffi::export]
+pub fn remote_has_changes(remote: RemoteSettings, opts: SyncOptions, state_path: String) -> Result<bool, SyncException> {
+    let (r, cfg) = job(remote, &opts)?;
+    let state = SyncState::load(Path::new(&state_path)).map_err(SyncException::from)?;
+    Ok(vault_stickies_sync::remote_changed(&*r, &cfg, &state)?)
+}
+
+/// The settings screen's "Test connection". Changes nothing.
+#[uniffi::export]
+pub fn test_connection(remote: RemoteSettings, opts: SyncOptions) -> Result<String, SyncException> {
+    let (r, cfg) = job(remote, &opts)?;
+    setup::test_connection(&*r, &cfg).map_err(|msg| {
+        if msg.contains("401") || msg.contains("403") {
+            SyncException::Auth { msg: "The server refused the login. Check the username and password.".into() }
+        } else {
+            SyncException::Failed { msg }
+        }
+    })
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ImportedSettings {
+    pub remote: RemoteSettings,
+    pub e2e_password: String,
+    /// The vault the settings were exported from.
+    pub vault: String,
+    pub warnings: Vec<String>,
+}
+
+/// Reads Remotely Sync's "Export settings" link.
+#[uniffi::export]
+pub fn import_remotely_sync_link(link: String) -> Result<ImportedSettings, SyncException> {
+    let i = setup::import_remotely_sync_link(&link).map_err(settings_err)?;
+    Ok(ImportedSettings { remote: i.remote.into(), e2e_password: i.e2e_password, vault: i.vault, warnings: i.warnings })
+}
+
+/// Where notes go on the server when the folder isn't in an Obsidian vault.
+#[uniffi::export]
+pub fn standalone_place() -> Vec<String> {
+    vec![setup::STANDALONE_VAULT.to_string(), setup::STANDALONE_PATH.to_string()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    /// A folder kept in memory, standing in for Kotlin's SAF folder.
+    #[derive(Default)]
+    struct MemFolder {
+        files: Mutex<BTreeMap<String, (Vec<u8>, i64)>>,
+        trashed: Mutex<Vec<String>>,
+        clock: Mutex<i64>,
+    }
+
+    impl NoteFolder for MemFolder {
+        fn list(&self) -> Result<Vec<LocalFile>, SyncException> {
+            Ok(self.files.lock().unwrap().iter().map(|(n, (d, t))| LocalFile { name: n.clone(), size: d.len() as u64, mtime: *t }).collect())
+        }
+        fn read(&self, name: String) -> Result<Vec<u8>, SyncException> {
+            self.files.lock().unwrap().get(&name).map(|f| f.0.clone()).ok_or(SyncException::Failed { msg: "missing".into() })
+        }
+        fn write(&self, name: String, data: Vec<u8>) -> Result<LocalFile, SyncException> {
+            let mut c = self.clock.lock().unwrap();
+            *c += 1000;
+            let f = LocalFile { name: name.clone(), size: data.len() as u64, mtime: *c };
+            self.files.lock().unwrap().insert(name, (data, *c));
+            Ok(f)
+        }
+        fn trash(&self, name: String) -> Result<(), SyncException> {
+            self.files.lock().unwrap().remove(&name);
+            self.trashed.lock().unwrap().push(name);
+            Ok(())
+        }
+        fn stat(&self, name: String) -> Option<LocalFile> {
+            self.files.lock().unwrap().get(&name).map(|(d, t)| LocalFile { name: name.clone(), size: d.len() as u64, mtime: *t })
+        }
+    }
+
+    fn opts(device: &str) -> SyncOptions {
+        SyncOptions { vault_path: "Sticky".into(), e2e_password: "pw".into(), device: device.into(), local_id: device.into() }
+    }
+
+    #[test]
+    fn errors_are_sorted_for_the_ui() {
+        assert!(matches!(SyncException::from(SyncError::Network("x".into())), SyncException::Offline { .. }));
+        assert!(matches!(SyncException::from(SyncError::Http { status: 401, what: "x".into() }), SyncException::Auth { .. }));
+        assert!(matches!(SyncException::from(SyncError::WrongPassword), SyncException::Auth { .. }));
+        assert!(matches!(SyncException::from(SyncError::RemoteLooksEmpty(3)), SyncException::Settings { .. }));
+        let bad = RemoteSettings { backend: "webdav".into(), webdav_url: "nope".into(), ..Default::default() };
+        assert!(matches!(test_connection(bad, opts("A")), Err(SyncException::Settings { .. })));
+    }
+
+    #[test]
+    fn imports_links() {
+        let link = "obsidian://remotely-sync?func=settings&vault=V&data=%7B%22serviceType%22%3A%22webdav%22%2C%22webdav%22%3A%7B%22address%22%3A%22https%3A%2F%2Fh%2Fdav%22%2C%22username%22%3A%22u%22%2C%22password%22%3A%22p%22%7D%2C%22password%22%3A%22e%22%7D";
+        let i = import_remotely_sync_link(link.into()).unwrap();
+        assert_eq!(i.remote.webdav_url, "https://h/dav");
+        assert_eq!(i.remote.webdav_dir, "V");
+        assert_eq!(i.e2e_password, "e");
+    }
+
+    /// The foreign folder and a plain directory sync with each other through
+    /// a live WebDAV server, when one is given (VS_WEBDAV_URL); see the
+    /// sync-core README for running WsgiDAV.
+    #[test]
+    fn foreign_folder_and_dir_sync_through_webdav() {
+        let Ok(url) = std::env::var("VS_WEBDAV_URL") else { return eprintln!("skipped: set VS_WEBDAV_URL") };
+        let remote = RemoteSettings {
+            backend: "webdav".into(),
+            webdav_url: url,
+            webdav_user: std::env::var("VS_WEBDAV_USER").unwrap_or_default(),
+            webdav_password: std::env::var("VS_WEBDAV_PASS").unwrap_or_default(),
+            webdav_dir: format!("ffi-test-{}", now_ms()),
+            ..Default::default()
+        };
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("notes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let st = |n: &str| tmp.path().join(n).to_string_lossy().into_owned();
+
+        let phone = Arc::new(MemFolder::default());
+        phone.write("Groceries.md".into(), b"- [ ] milk\n".to_vec()).unwrap();
+        let r = sync_folder(phone.clone(), remote.clone(), opts("Phone"), st("phone.json")).unwrap();
+        assert_eq!(r.uploaded, vec!["Groceries.md"]);
+        assert!(test_connection(remote.clone(), opts("Phone")).unwrap().contains("1 note"));
+
+        let r = sync_dir(dir.to_string_lossy().into(), remote.clone(), opts("Laptop"), st("laptop.json")).unwrap();
+        assert_eq!(r.downloaded, vec!["Groceries.md"]);
+        assert!(r.changed_local);
+        assert_eq!(std::fs::read_to_string(dir.join("Groceries.md")).unwrap(), "- [ ] milk\n");
+
+        // Delete on the laptop: the phone moves it to its trash.
+        std::fs::remove_file(dir.join("Groceries.md")).unwrap();
+        sync_dir(dir.to_string_lossy().into(), remote.clone(), opts("Laptop"), st("laptop.json")).unwrap();
+        assert!(remote_has_changes(remote.clone(), opts("Phone"), st("phone.json")).unwrap());
+        let r = sync_folder(phone.clone(), remote.clone(), opts("Phone"), st("phone.json")).unwrap();
+        assert_eq!(r.trashed, vec!["Groceries.md"]);
+        assert_eq!(*phone.trashed.lock().unwrap(), vec!["Groceries.md"]);
+        assert!(r.summary.unwrap().contains("Moved to Trash"));
+        assert!(!remote_has_changes(remote.clone(), opts("Phone"), st("phone.json")).unwrap());
+
+        let wrong = SyncOptions { e2e_password: "nope".into(), ..opts("Tablet") };
+        assert!(matches!(sync_folder(Arc::new(MemFolder::default()), remote, wrong, st("t.json")), Err(SyncException::Auth { .. })));
+    }
+}
