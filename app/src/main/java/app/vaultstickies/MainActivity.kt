@@ -43,6 +43,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) handle(intent)
+        vm.checkForUpdates(auto = true) // at most once a day; silent when offline
 
         // Reload whenever the app comes back (Obsidian may have synced new files).
         lifecycleScope.launch {
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
                     when (val s = vm.screen) {
                         Screen.Notes -> NotesScreen(vm, onPickFolder = { picker.launch(null) })
                         Screen.Trash -> TrashScreen(vm)
+                        Screen.Settings -> app.vaultstickies.ui.SettingsScreen(vm)
                         is Screen.Editor -> EditorScreen(vm, s)
                     }
                 }

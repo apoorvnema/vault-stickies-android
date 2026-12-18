@@ -224,6 +224,7 @@ fun NotesScreen(vm: MainViewModel, onPickFolder: () -> Unit) {
                             DropdownMenuItem(text = { Text("Show stickies") }, onClick = { menu = false; vm.floatRequest = MainViewModel.FloatRequest(null, showAll = true) })
                             DropdownMenuItem(text = { Text("New sticky") }, onClick = { menu = false; vm.float(null) })
                             DropdownMenuItem(text = { Text("Trash") }, onClick = { menu = false; vm.openTrash() })
+                            DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; vm.screen = Screen.Settings })
                             DropdownMenuItem(text = { Text("Pick a folder") }, onClick = { menu = false; onPickFolder() })
                             if (!vm.vault.usesAppStorage) {
                                 DropdownMenuItem(text = { Text("Use app storage") }, onClick = { menu = false; vm.useAppStorage() })
@@ -238,6 +239,9 @@ fun NotesScreen(vm: MainViewModel, onPickFolder: () -> Unit) {
                 }
             }
 
+            vm.update?.let { r ->
+                if (!vm.updateBannerHidden) UpdateBanner(vm, r.version)
+            }
             PullToRefreshBox(isRefreshing = vm.loading, onRefresh = {
                 vm.refresh()
                 // Pulling also syncs, like tapping Sync; the chip shows its progress.
@@ -496,4 +500,32 @@ private fun SyncButton(vm: MainViewModel, s: app.vaultstickies.data.SyncStatus) 
         Spacer(Modifier.width(4.dp))
         Text(s.text(now, vm.syncAsked), style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
     }
+}
+
+
+/** "Version X is available" under the search bar, like the desktop's update notice. */
+@Composable
+private fun UpdateBanner(vm: MainViewModel, version: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Version $version is available", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                if (vm.updateProgress == null) {
+                    androidx.compose.material3.TextButton(onClick = { vm.updateBannerHidden = true }) { Text("Later") }
+                    androidx.compose.material3.TextButton(onClick = { vm.installUpdate() }) { Text("Update") }
+                }
+            }
+            vm.updateProgress?.let { p ->
+                androidx.compose.material3.LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 6.dp))
+            }
+            vm.updateMessage?.takeIf { vm.updateProgress == null && (it.startsWith("Download") || it.startsWith("Couldn't open")) }?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 4.dp))
+            }
+        }
+    }
+    InstallPermissionDialog(vm)
 }

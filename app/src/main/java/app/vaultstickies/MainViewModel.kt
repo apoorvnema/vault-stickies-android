@@ -10,6 +10,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.vaultstickies.data.Note
 import app.vaultstickies.data.SyncStatus
+import app.vaultstickies.update.Release
+import app.vaultstickies.update.Updater
 import app.vaultstickies.data.Vault
 import app.vaultstickies.note.NoteFormat
 import app.vaultstickies.widget.Widgets
@@ -22,6 +24,7 @@ import kotlinx.coroutines.withContext
 sealed interface Screen {
     data object Notes : Screen
     data object Trash : Screen
+    data object Settings : Screen
     /** [id] is null for a new note. */
     data class Editor(val id: String?, val checklist: Boolean = false, val key: Long = System.nanoTime()) : Screen
 }
@@ -40,6 +43,52 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = sync
         if (syncAsked != 0L && (s == null || !s.waiting(syncAsked, System.currentTimeMillis()))) syncAsked = 0L
     }
+    // ------------------------------------------------------------ updates
+
+    /** A newer release with an APK, once a check found one. */
+    var update by mutableStateOf<Release?>(null)
+        private set
+    /** Last result of a manual check, for Settings ("You're up to date", errors). */
+    var updateMessage by mutableStateOf<String?>(null)
+    var checkingUpdate by mutableStateOf(false)
+        private set
+    /** Download progress 0..1 while an update downloads, else null. */
+    var updateProgress by mutableStateOf<Float?>(null)
+        private set
+    /** Set when Android must first allow installs from this app. */
+    var needsInstallPermission by mutableStateOf(false)
+    var updateBannerHidden by mutableStateOf(false)
+
+    fun checkForUpdates(auto: Boolean = false) {
+        if (checkingUpdate) return
+        if (auto && !Updater.due(getApplication())) return
+        viewModelScope.launch {
+            checkingUpdate = true
+            if (!auto) updateMessage = null
+            when (val r = Updater.check(getApplication(), BuildConfig.VERSION_NAME)) {
+                is Updater.Result.Available -> { update = r.release; updateBannerHidden = false }
+                Updater.Result.UpToDate -> { update = null; if (!auto) updateMessage = "You're up to date." }
+                is Updater.Result.Failed -> if (!auto || !r.offline) updateMessage = r.message
+            }
+            checkingUpdate = false
+        }
+    }
+
+    /** Downloads the update and opens the system installer. */
+    fun installUpdate() {
+        val r = update ?: return
+        if (updateProgress != null) return
+        val app = getApplication<Application>()
+        if (!Updater.canInstall(app)) { needsInstallPermission = true; return }
+        viewModelScope.launch {
+            updateProgress = 0f
+            runCatching { Updater.download(app, r) { p -> updateProgress = p } }
+                .onSuccess { f -> runCatching { Updater.install(app, f) }.onFailure { updateMessage = "Couldn't open the installer: ${it.message}" } }
+                .onFailure { updateMessage = "Download failed: ${it.message ?: "network error"}" }
+            updateProgress = null
+        }
+    }
+
     var folderLabel by mutableStateOf(vault.folderLabel)
         private set
     var notes by mutableStateOf<List<Note>>(emptyList())

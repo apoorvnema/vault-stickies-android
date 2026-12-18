@@ -4,7 +4,7 @@ Sticky notes on your phone, stored as plain Markdown in your Obsidian vault.
 It is the Android companion of the [Vault Stickies desktop app](https://github.com/apoorvnema/vault-stickies): both read and
 write the same files, so notes show up everywhere after your vault syncs.
 
-Open source under the MIT license. No account, no tracking. The only network use is fetching link previews.
+Open source under the MIT license. No account, no tracking. Network use: link previews, and checking GitHub releases for updates.
 
 ## Features
 
@@ -49,6 +49,12 @@ Open source under the MIT license. No account, no tracking. The only network use
   background. The list widget shows the same line under its title. The time
   comes from `.stickies-sync.json`, which the plugin writes after each sync;
   app storage never has one, so the button stays hidden there.
+- Updates from inside the app: it checks the GitHub releases at most once a
+  day and shows **Version X is available** with an **Update** button.
+  ⋮ → **Settings** shows the version, **Check for updates** and the release
+  notes. The signed APK downloads into the app's cache and goes to Android's
+  installer; the first time, Android asks you to allow installs from Vault
+  Stickies. (Versions before 0.2.4 have no updater: install 0.2.4 by hand once.)
 - Seven colors (yellow, green, pink, purple, blue, gray, charcoal), pinning,
   and a Trash (`<folder>/.trash`, emptied after 30 days).
 - Home-screen widgets (Jetpack Glance):
