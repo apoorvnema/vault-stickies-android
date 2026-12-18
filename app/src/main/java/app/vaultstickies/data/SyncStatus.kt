@@ -50,7 +50,7 @@ data class SyncStatus(
                 val c = (b.toInt() and 0xFF).toChar()
                 if (c.isLetterOrDigit() && c.code < 128 || c in "-_.~") c.toString() else "%%%02X".format(b.toInt() and 0xFF)
             }
-            return "obsidian://vault-stickies?vault=$enc&action=sync"
+            return "obsidian://vault-stickies?vault=$enc&run=sync"
         }
 
         /** "just now", "N min ago", "N h ago" or "on <date>", as on the desktop. */
