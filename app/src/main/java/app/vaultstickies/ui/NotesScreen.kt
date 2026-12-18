@@ -244,9 +244,8 @@ fun NotesScreen(vm: MainViewModel, onPickFolder: () -> Unit) {
             }
             PullToRefreshBox(isRefreshing = vm.loading, onRefresh = {
                 vm.refresh()
-                // Pulling also syncs, like tapping Sync; the chip shows its progress.
-                val s = vm.sync
-                if (s != null && !s.running(System.currentTimeMillis()) && !s.waiting(vm.syncAsked, System.currentTimeMillis())) startSync(ctx, vm, s)
+                // Pulling also syncs, like tapping Sync (even over a stalled "Syncing…").
+                vm.sync?.let { startSync(ctx, vm, it) }
             }, modifier = Modifier.fillMaxSize()) {
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(160.dp),
@@ -488,7 +487,9 @@ private fun SyncButton(vm: MainViewModel, s: app.vaultstickies.data.SyncStatus) 
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = !busy) { if (startSync(ctx, vm, s)) now = vm.syncAsked }
+            // Always tappable: a sync Obsidian started in the background stalls there
+            // (Android pauses it), and opening Obsidian is what lets it finish.
+            .clickable { if (startSync(ctx, vm, s)) now = vm.syncAsked }
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Icon(
