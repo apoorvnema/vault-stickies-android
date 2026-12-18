@@ -132,6 +132,8 @@ $env:VAULT_STICKY_DIR = "C:\path\to\Vault\Sticky"; .\gradlew.bat testDebugUnitTe
 
 ## Install on a phone
 
+- Signed APKs are on the [Releases](https://github.com/apoorvnema/vault-stickies-android/releases) page. A signed APK won't install over a debug build (different key): uninstall the debug build first. Notes in a picked vault folder stay; notes in app storage are removed with the app.
+
 - With USB debugging on: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
 - Or copy the APK to the phone and open it (allow installs from that app when asked).
 
