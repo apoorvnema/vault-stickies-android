@@ -1,6 +1,10 @@
 package app.vaultstickies.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,7 +46,10 @@ import androidx.compose.ui.unit.sp
 import app.vaultstickies.data.Note
 import app.vaultstickies.note.NoteFormat
 
-private const val MAX_LINES = 14
+private const val MAX_LINES = 40
+/** Card text is cut off here with a fade, like the desktop board, so the grid stays even. */
+private val MAX_BODY = 260.dp
+private val FADE = 40.dp
 
 /** Actions a board card offers (pin, color, delete), like the desktop card toolbar. */
 class CardActions(
@@ -79,10 +86,26 @@ fun NoteCard(note: Note, onOpen: () -> Unit, onToggle: (line: Int, text: String)
         ) {
             val lines = mdLines(note.body).dropWhile { it is MdLine.Blank }
             if (lines.isEmpty()) Text("Empty note", color = p.faint, fontSize = 14.sp)
-            lines.take(MAX_LINES).forEachIndexed { i, l ->
-                Box(Modifier.padding(end = if (i == 0 && actions != null) 22.dp else 0.dp)) { MdLineView(l, p, compact = true, onToggle = onToggle) }
+            val maxPx = with(androidx.compose.ui.platform.LocalDensity.current) { MAX_BODY.roundToPx() }
+            var clipped by remember { mutableStateOf(false) }
+            Box(Modifier.fillMaxWidth().heightIn(max = MAX_BODY).clipToBounds()) {
+                Column(
+                    Modifier.fillMaxWidth()
+                        .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                        .onSizeChanged { clipped = it.height > maxPx || lines.size > MAX_LINES },
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    lines.take(MAX_LINES).forEachIndexed { i, l ->
+                        Box(Modifier.padding(end = if (i == 0 && actions != null) 22.dp else 0.dp)) { MdLineView(l, p, compact = true, onToggle = onToggle) }
+                    }
+                }
+                if (clipped) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(FADE)
+                            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(p.paper.copy(alpha = 0f), p.paper))),
+                    )
+                }
             }
-            if (lines.size > MAX_LINES) Text("…", color = p.faint, fontSize = 14.sp)
             if (note.updated.isNotEmpty()) {
                 Text(note.updated, color = p.faint, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
             }

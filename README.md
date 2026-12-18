@@ -10,7 +10,8 @@ Open source under the MIT license. No account, no tracking. The only network use
 
 - Keep-style board: colored note cards in **Pinned** and **Others** sections,
   search, and a **Take a note…** bar (with a checklist shortcut). Each card has
-  a pin button and its edit time; long-press a card for colors, Pin and Delete.
+  a pin button and its edit time; long notes are cut off with a fade so the
+  grid stays even, as on the desktop; long-press a card for colors, Pin and Delete.
   Deleting shows **Undo**.
 - Drag to reorder, like the desktop board: long-press a card and move it.
   Drop it in the other section to pin or unpin it. New and edited notes go to
@@ -42,8 +43,9 @@ Open source under the MIT license. No account, no tracking. The only network use
 - Sync with Obsidian, as on the desktop: when the notes are in a vault with
   the [Vault Stickies Bridge](https://github.com/apoorvnema/vault-stickies-obsidian)
   plugin (1.1.0 or later) and Remotely Save, the search bar shows **Synced 5 min
-  ago** (or **Sync failed …** / **Syncing…**). Tap it to sync now: Obsidian
-  opens and runs Remotely Save, since Android doesn't let it sync in the
+  ago** (or **Sync failed …** / **Syncing…**). Tap it, or pull the list down,
+  to sync now: Obsidian opens briefly, runs Remotely Save and (with plugin 1.2.0
+  or later) sends you back here, since Android doesn't let it sync in the
   background. The list widget shows the same line under its title. The time
   comes from `.stickies-sync.json`, which the plugin writes after each sync;
   app storage never has one, so the button stays hidden there.

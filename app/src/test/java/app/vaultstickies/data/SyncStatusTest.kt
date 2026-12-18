@@ -56,7 +56,7 @@ class SyncStatusTest {
     }
 
     @Test fun syncLinkEncodesVault() {
-        assertEquals("obsidian://vault-stickies?vault=My%20Vault%C3%A9&run=sync", SyncStatus.syncLink("My Vaulté"))
-        assertEquals("obsidian://vault-stickies?vault=Vault&run=sync", SyncStatus.syncLink("Vault"))
+        assertEquals("obsidian://vault-stickies?vault=My%20Vault%C3%A9&run=sync&back=1", SyncStatus.syncLink("My Vaulté"))
+        assertEquals("obsidian://vault-stickies?vault=Vault&run=sync&back=1", SyncStatus.syncLink("Vault"))
     }
 }

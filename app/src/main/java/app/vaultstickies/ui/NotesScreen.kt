@@ -79,6 +79,7 @@ import app.vaultstickies.Screen
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotesScreen(vm: MainViewModel, onPickFolder: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val drag = remember { BoardDrag() }
     // While a card is dragged the board shows the drag's working order.
     val visible = drag.board ?: vm.visibleNotes()
@@ -237,7 +238,12 @@ fun NotesScreen(vm: MainViewModel, onPickFolder: () -> Unit) {
                 }
             }
 
-            PullToRefreshBox(isRefreshing = vm.loading, onRefresh = { vm.refresh() }, modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(isRefreshing = vm.loading, onRefresh = {
+                vm.refresh()
+                // Pulling also syncs, like tapping Sync; the chip shows its progress.
+                val s = vm.sync
+                if (s != null && !s.running(System.currentTimeMillis()) && !s.waiting(vm.syncAsked, System.currentTimeMillis())) startSync(ctx, vm, s)
+            }, modifier = Modifier.fillMaxSize()) {
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(160.dp),
                     contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 96.dp),
@@ -426,6 +432,28 @@ fun SetupScreen(onAppStorage: () -> Unit, onPick: () -> Unit) {
 
 
 /**
+ * Asks Obsidian to run Remotely Save. With `back=1` the bridge plugin (1.2.0+)
+ * opens Vault Stickies again when the sync ends, so Obsidian only flashes by.
+ * Returns false if nothing was started.
+ */
+private fun startSync(ctx: android.content.Context, vm: MainViewModel, s: app.vaultstickies.data.SyncStatus): Boolean {
+    val vault = s.vault
+    if (vault.isNullOrEmpty()) {
+        android.widget.Toast.makeText(ctx, "Sync needs Obsidian with the Vault Stickies Bridge plugin.", android.widget.Toast.LENGTH_LONG).show()
+        return false
+    }
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app.vaultstickies.data.SyncStatus.syncLink(vault)))
+    return try {
+        ctx.startActivity(intent)
+        vm.syncAsked = System.currentTimeMillis()
+        true
+    } catch (_: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(ctx, "Obsidian isn't installed.", android.widget.Toast.LENGTH_LONG).show()
+        false
+    }
+}
+
+/**
  * Sync with Obsidian, as on the desktop: shows when the vault last synced and
  * opens Obsidian to run Remotely Save (Android won't let it sync in the background).
  */
@@ -456,22 +484,7 @@ private fun SyncButton(vm: MainViewModel, s: app.vaultstickies.data.SyncStatus) 
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .clip(RoundedCornerShape(18.dp))
-            .clickable(enabled = !busy) {
-                val vault = s.vault
-                if (vault.isNullOrEmpty()) {
-                    android.widget.Toast.makeText(ctx, "Sync needs Obsidian with the Vault Stickies Bridge plugin.", android.widget.Toast.LENGTH_LONG).show()
-                    return@clickable
-                }
-                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app.vaultstickies.data.SyncStatus.syncLink(vault)))
-                try {
-                    ctx.startActivity(intent)
-                    vm.syncAsked = System.currentTimeMillis()
-                    now = vm.syncAsked
-                    android.widget.Toast.makeText(ctx, "Obsidian opens to sync. Come back when it's done.", android.widget.Toast.LENGTH_SHORT).show()
-                } catch (_: android.content.ActivityNotFoundException) {
-                    android.widget.Toast.makeText(ctx, "Obsidian isn't installed.", android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
+            .clickable(enabled = !busy) { if (startSync(ctx, vm, s)) now = vm.syncAsked }
             .padding(horizontal = 8.dp, vertical = 6.dp),
     ) {
         Icon(

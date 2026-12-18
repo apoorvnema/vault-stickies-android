@@ -44,13 +44,13 @@ data class SyncStatus(
             }
         }
 
-        /** The bridge plugin's link that runs Remotely Save in [vault]. */
+        /** The bridge plugin's link that runs Remotely Save in [vault], then comes back here (`back=1`). */
         fun syncLink(vault: String): String {
             val enc = vault.toByteArray(Charsets.UTF_8).joinToString("") { b ->
                 val c = (b.toInt() and 0xFF).toChar()
                 if (c.isLetterOrDigit() && c.code < 128 || c in "-_.~") c.toString() else "%%%02X".format(b.toInt() and 0xFF)
             }
-            return "obsidian://vault-stickies?vault=$enc&run=sync"
+            return "obsidian://vault-stickies?vault=$enc&run=sync&back=1"
         }
 
         /** "just now", "N min ago", "N h ago" or "on <date>", as on the desktop. */

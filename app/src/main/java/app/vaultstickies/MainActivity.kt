@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
             intent.getBooleanExtra(EXTRA_NEW, false) -> vm.screen = Screen.Editor(null, checklist = intent.getBooleanExtra(EXTRA_CHECKLIST, false))
             // Like the desktop app, links open floating stickies.
             else -> when (val link = intent.dataString?.let(DeepLink::parse)) {
-                DeepLink.Board -> vm.screen = Screen.Notes
+                DeepLink.Board -> { vm.screen = Screen.Notes; vm.loadSync() } // also where Obsidian returns after a sync
                 DeepLink.Show -> vm.floatRequest = MainViewModel.FloatRequest(null, showAll = true, fromLink = true)
                 DeepLink.New -> vm.floatRequest = MainViewModel.FloatRequest(null, fromLink = true)
                 is DeepLink.Open -> vm.floatRequest = MainViewModel.FloatRequest(link.note, fromLink = true)
