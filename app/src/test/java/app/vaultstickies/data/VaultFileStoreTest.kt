@@ -111,4 +111,14 @@ class VaultFileStoreTest {
         v.delete(a)
         assertEquals(listOf(c), v.order)
     }
+
+    @Test
+    fun readsSyncReportAndSkipsItAsANote() = runBlocking {
+        val dir = tmp.newFolder("sync")
+        val v = vault(dir)
+        assertEquals(null, v.syncStatus())
+        File(dir, SyncStatus.FILE).writeText("""{"vault":"Vault","syncing":false,"last_ok":5,"last_error":null,"updated":5}""")
+        assertEquals(5L, v.syncStatus()?.lastOk)
+        assertTrue(v.list().isEmpty())
+    }
 }

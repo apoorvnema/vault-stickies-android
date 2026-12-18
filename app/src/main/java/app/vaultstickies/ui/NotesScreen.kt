@@ -20,6 +20,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.SyncProblem
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -189,6 +196,8 @@ fun NotesScreen(vm: MainViewModel, onPickFolder: () -> Unit) {
                         if (vm.query.isEmpty()) {
                             Text(
                                 "Search your stickies",
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                                 modifier = Modifier.clickable { searching = true },
                             )
@@ -204,6 +213,8 @@ fun NotesScreen(vm: MainViewModel, onPickFolder: () -> Unit) {
                     }
                     if (vm.query.isNotEmpty()) {
                         IconButton(onClick = { vm.query = "" }) { Icon(Icons.Filled.Close, "Clear") }
+                    } else if (!searching) {
+                        vm.sync?.let { SyncButton(vm, it) }
                     }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
@@ -410,5 +421,66 @@ fun SetupScreen(onAppStorage: () -> Unit, onPick: () -> Unit) {
             modifier = Modifier.padding(top = 4.dp),
         )
         Text("You can change this later from the ⋮ menu.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 20.dp))
+    }
+}
+
+
+/**
+ * Sync with Obsidian, as on the desktop: shows when the vault last synced and
+ * opens Obsidian to run Remotely Save (Android won't let it sync in the background).
+ */
+@Composable
+private fun SyncButton(vm: MainViewModel, s: app.vaultstickies.data.SyncStatus) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var now by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+    val busy = s.running(now) || s.waiting(vm.syncAsked, now)
+    // Re-read the report: often while a sync is awaited, otherwise to keep "N min ago" current.
+    LaunchedEffect(busy) {
+        while (true) {
+            kotlinx.coroutines.delay(if (busy) 4_000 else 30_000)
+            vm.loadSync().join()
+            now = System.currentTimeMillis()
+        }
+    }
+    val failed = !busy && s.failed()
+    val spin = if (busy) {
+        val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "sync")
+        t.animateFloat(
+            0f, 360f,
+            androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.LinearEasing)),
+            label = "spin",
+        ).value
+    } else 0f
+    val tint = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(enabled = !busy) {
+                val vault = s.vault
+                if (vault.isNullOrEmpty()) {
+                    android.widget.Toast.makeText(ctx, "Sync needs Obsidian with the Vault Stickies Bridge plugin.", android.widget.Toast.LENGTH_LONG).show()
+                    return@clickable
+                }
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(app.vaultstickies.data.SyncStatus.syncLink(vault)))
+                try {
+                    ctx.startActivity(intent)
+                    vm.syncAsked = System.currentTimeMillis()
+                    now = vm.syncAsked
+                    android.widget.Toast.makeText(ctx, "Obsidian opens to sync. Come back when it's done.", android.widget.Toast.LENGTH_SHORT).show()
+                } catch (_: android.content.ActivityNotFoundException) {
+                    android.widget.Toast.makeText(ctx, "Obsidian isn't installed.", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+    ) {
+        Icon(
+            if (failed) Icons.Filled.SyncProblem else Icons.Filled.Sync,
+            "Sync with Obsidian",
+            tint = tint,
+            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = -spin },
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(s.text(now, vm.syncAsked), style = MaterialTheme.typography.labelSmall, color = tint, maxLines = 1)
     }
 }

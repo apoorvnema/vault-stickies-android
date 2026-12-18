@@ -164,14 +164,17 @@ fun WidgetLine(noteId: String, line: MdLine, p: Paper, size: Float = 13f) {
 
 /** The widget header: title, refresh, and "+" for a new note. */
 @Composable
-fun WidgetHeader(context: Context, title: String, onTitle: Intent? = null) {
+fun WidgetHeader(context: Context, title: String, onTitle: Intent? = null, subtitle: String? = null) {
     val ink = Widgets.color(Color(0xFF202124))
     Row(GlanceModifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            title + if (onTitle != null) "  ▾" else "",
-            style = TextStyle(color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold),
-            modifier = GlanceModifier.defaultWeight().let { m -> if (onTitle != null) m.clickable(actionStartActivity(onTitle)) else m },
-        )
+        Column(GlanceModifier.defaultWeight().let { m -> if (onTitle != null) m.clickable(actionStartActivity(onTitle)) else m }) {
+            Text(
+                title + if (onTitle != null) "  ▾" else "",
+                style = TextStyle(color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1,
+            )
+            if (subtitle != null) Text(subtitle, style = TextStyle(color = Widgets.color(Color(0xFF5F6368)), fontSize = 11.sp), maxLines = 1)
+        }
         IconBox(app.vaultstickies.R.drawable.ic_refresh, "Refresh", GlanceModifier.clickable(actionRunCallback<RefreshAction>()))
         Spacer(GlanceModifier.width(4.dp))
         IconBox(app.vaultstickies.R.drawable.ic_checklist, "New checklist", GlanceModifier.clickable(actionStartActivity(Widgets.newNote(context, checklist = true))))

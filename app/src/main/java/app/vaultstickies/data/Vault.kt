@@ -285,6 +285,15 @@ class Vault private constructor(private val context: Context?, private val fixed
         runCatching { s.write(s.createFile(s.root, MARKER), json) }
     }
 
+    /**
+     * The bridge plugin's report of the last Remotely Save run. Only a picked
+     * folder in an Obsidian vault has one; app storage never does.
+     */
+    suspend fun syncStatus(): SyncStatus? {
+        if (fixed == null && (mode != MODE_SAF || !hasFolder())) return null
+        return runCatching { io { s -> find(s, s.root, SyncStatus.FILE)?.let { SyncStatus.parse(s.read(it.ref)) } } }.getOrNull()
+    }
+
     // ------------------------------------------------------------ trash
 
     suspend fun listTrash(): List<Note> = io { s ->

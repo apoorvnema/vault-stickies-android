@@ -48,14 +48,15 @@ private val MUTED = Color(0x99202124)
 
 /** What a widget shows: notes, or why there are none. */
 sealed interface WidgetData {
-    data class Notes(val notes: List<Note>) : WidgetData
+    /** [sync] is the "Synced 5 min ago" line, when the vault has a sync report. */
+    data class Notes(val notes: List<Note>, val sync: String? = null) : WidgetData
     data class Message(val text: String) : WidgetData
 }
 
 private suspend fun loadNotes(context: Context): WidgetData = withContext(Dispatchers.IO) {
     val v = Vault.get(context)
     if (!v.hasFolder()) return@withContext WidgetData.Message("Open Vault Stickies to choose where notes are kept.")
-    runCatching { WidgetData.Notes(v.list()) }.getOrElse { WidgetData.Message("Couldn't read notes.") }
+    runCatching { WidgetData.Notes(v.list(), v.syncStatus()?.text(System.currentTimeMillis())) }.getOrElse { WidgetData.Message("Couldn't read notes.") }
 }
 
 /** Keep-style list widget: pinned and recent notes in their colors. */
@@ -75,7 +76,7 @@ class NotesWidget : GlanceAppWidget() {
             Column(
                 GlanceModifier.fillMaxSize().appWidgetBackground().background(ImageProvider(app.vaultstickies.R.drawable.widget_bg)),
             ) {
-                WidgetHeader(context, filter.title, onTitle = settings)
+                WidgetHeader(context, filter.title, onTitle = settings, subtitle = (data as? WidgetData.Notes)?.sync)
                 when (val d = data) {
                     is WidgetData.Message -> MessageBox(d.text, GlanceModifier.clickable(actionStartActivity(Intent(context, MainActivity::class.java))))
                     is WidgetData.Notes -> {

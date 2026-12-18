@@ -3,11 +3,13 @@ package app.vaultstickies
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.vaultstickies.data.Note
+import app.vaultstickies.data.SyncStatus
 import app.vaultstickies.data.Vault
 import app.vaultstickies.note.NoteFormat
 import app.vaultstickies.widget.Widgets
@@ -29,6 +31,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var hasFolder by mutableStateOf(vault.hasFolder())
         private set
+    /** Obsidian sync report; null hides the Sync button. */
+    var sync by mutableStateOf<SyncStatus?>(null)
+    /** When Sync was tapped (0 = not waiting). */
+    var syncAsked by mutableLongStateOf(0L)
+    fun loadSync() = viewModelScope.launch {
+        sync = vault.syncStatus()
+        val s = sync
+        if (syncAsked != 0L && (s == null || !s.waiting(syncAsked, System.currentTimeMillis()))) syncAsked = 0L
+    }
     var folderLabel by mutableStateOf(vault.folderLabel)
         private set
     var notes by mutableStateOf<List<Note>>(emptyList())
@@ -70,6 +81,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching {
                 if (!purged) { purged = true; vault.purgeOldTrash(); vault.ensureMarker() }
                 notes = vault.list()
+                sync = vault.syncStatus()
                 if (screen == Screen.Trash) trash = vault.listTrash()
             }.onFailure { error = "Couldn't read notes: ${it.message}" }
             loading = false
