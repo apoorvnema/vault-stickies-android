@@ -164,7 +164,13 @@ class Vault private constructor(private val context: Context?, private val fixed
     private fun Store.Entry.toSync() = SyncFile(name, size, modified)
 
     /** Top-level files (the engine keeps only notes). */
-    fun syncList(): List<SyncFile> = store().let { s -> s.children(s.root).filter { !it.isDir }.map { it.toSync() } }
+    /**
+     * Notes only, like the desktop's list: hidden files (the board order, the
+     * flags for taking turns with Obsidian) stay on this device. A flag that
+     * changes on every sync would otherwise be uploaded every time and wake
+     * the paired computer into another sync, forever.
+     */
+    fun syncList(): List<SyncFile> = store().let { s -> notes(s, s.root).map { it.toSync() } }
 
     fun syncStat(name: String): SyncFile? = store().let { s -> find(s, s.root, name)?.toSync() }
 

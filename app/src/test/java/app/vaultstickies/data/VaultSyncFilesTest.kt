@@ -31,6 +31,12 @@ class VaultSyncFilesTest {
         assertEquals(listOf("Hello.md"), v.syncList().map { it.name })
         assertEquals("two", File(dir, "Hello.md").readText())
 
+        // Hidden files and non-notes stay on this device.
+        File(dir, ".stickies-app-sync.json").writeText("{}")
+        File(dir, ".stickies.json").writeText("{}")
+        File(dir, "image.png").writeText("x")
+        assertEquals(listOf("Hello.md"), v.syncList().map { it.name })
+
         // Folders aren't listed; .trash is where trashed notes go.
         v.create("yellow", "Other")
         v.syncTrash("Hello.md")
