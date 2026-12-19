@@ -76,7 +76,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun syncNow() {
         syncAsked = System.currentTimeMillis()
         viewModelScope.launch {
-            val o = CloudSync.sync(getApplication())
+            val o = CloudSync.sync(getApplication(), retryComputer = true)
             if (o is CloudSync.Outcome.Failed) error = "Sync failed: ${o.message}"
             syncAsked = 0L
         }
@@ -91,7 +91,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!CloudSync.enabled(app)) return
         CloudSync.sync(app)
         // A paired computer tells us about its changes at once.
-        if (CloudSettings.load(app).backend == "peer") CloudSync.watchPeer(app)
+        if (CloudSettings.load(app).usesPeer) CloudSync.watchPeer(app)
         while (true) {
             delay(CloudSync.POLL_MS)
             CloudSync.poll(app)

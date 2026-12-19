@@ -39,6 +39,7 @@ import app.vaultstickies.sync.text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.vault_stickies_ffi.PairInfo
 import uniffi.vault_stickies_ffi.SyncException
 import uniffi.vault_stickies_ffi.importRemotelySyncLink
 import uniffi.vault_stickies_ffi.testConnection
@@ -116,10 +117,12 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
         FilterChip(selected = form.backend == "peer", onClick = { form = form.copy(backend = "peer") }, label = { Text("My computer") })
     }
     if (form.backend == "peer") {
-        PeerSection(form, onPaired = { form = CloudSettings.load(ctx); message = it }, onUnpair = {
-            Secrets.set(ctx, Secrets.PEER, "")
-            form = form.copy(enabled = false, peerAddrs = emptyList(), peerFingerprint = "", peerName = "", peerId = "")
-            save(ctx, form, typed, cleared)
+        PeerSection(form, onPair = { p ->
+            CloudSync.pair(ctx, p, form, peerOnly = true)
+            form = CloudSettings.load(ctx)
+            message = "Paired with ${p.name}. Syncing…"
+        }, onUnpair = {
+            form = CloudSync.unpair(ctx, form)
             message = "Unpaired. Sync is off."
             onSaved()
         })
@@ -138,12 +141,42 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
         Field("Username", form.webdavUser) { form = form.copy(webdavUser = it) }
         SecretField(ctx, "Password", Secrets.WEBDAV, typed, cleared)
     }
-    if (form.backend != "peer") SecretField(ctx, "Encryption password (Remotely Sync's, if set)", Secrets.E2E, typed, cleared)
+    if (form.backend != "peer") {
+        SecretField(ctx, "Encryption password (Remotely Sync's, if set)", Secrets.E2E, typed, cleared)
+        // The computer at home, this server when away.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Use my computer when nearby", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    "On the same Wi-Fi as your computer, sync straight with it: instant, and no internet needed. " +
+                        "Away from it, use this server.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = form.peerNearby, onCheckedChange = { form = form.copy(peerNearby = it) })
+        }
+        if (form.peerNearby) {
+            PeerSection(form, onPair = { p ->
+                // Keep what was typed in the form, then add the computer.
+                save(ctx, form, typed, cleared)
+                typed.clear(); cleared.clear()
+                CloudSync.pair(ctx, p, CloudSettings.load(ctx), peerOnly = false)
+                form = CloudSettings.load(ctx)
+                message = "Paired with ${p.name}. It's used whenever you're on the same Wi-Fi."
+                onSaved()
+            }, onUnpair = {
+                form = CloudSync.unpair(ctx, form)
+                message = "Unpaired. This phone syncs with the server only."
+                onSaved()
+            })
+        }
+    }
 
     var more by remember { mutableStateOf(false) }
     TextButton(onClick = { more = !more }) { Text(if (more) "Fewer options" else "More options") }
     if (more) {
-        val job = remember(form) { runCatching { CloudSync.job(ctx, form) { "" } }.getOrNull() }
+        val job = remember(form) { runCatching { CloudSync.job(ctx, form, secrets = { "" }) }.getOrNull() }
         if (form.backend != "peer") {
             Field("Folder on the server", form.remoteDir, job?.remote?.webdavDir ?: "") { form = form.copy(remoteDir = it) }
             Field("Notes folder in the vault", form.vaultPath, job?.opts?.vaultPath ?: "") { form = form.copy(vaultPath = it) }
@@ -227,14 +260,14 @@ private fun SecretField(ctx: Context, label: String, name: String, typed: Mutabl
 
 /** Settings → Sync → My computer: pair with the desktop app on the same network. */
 @Composable
-private fun PeerSection(form: CloudSettings, onPaired: (String) -> Unit, onUnpair: () -> Unit) {
-    val ctx = LocalContext.current
+private fun PeerSection(form: CloudSettings, onPair: (PairInfo) -> Unit, onUnpair: () -> Unit) {
     var link by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     if (form.paired) {
         Text("Paired with ${form.peerName.ifEmpty { "your computer" }}", style = MaterialTheme.typography.bodyMedium)
         Text(
-            "Syncs whenever this phone and the computer are on the same network and Vault Stickies runs there. " +
+            (if (form.backend == "peer") "Syncs whenever this phone and the computer are on the same network and Vault Stickies runs there. "
+            else "Used whenever this phone and the computer are on the same Wi-Fi and Vault Stickies runs there. ") +
                 "Last address: ${form.peerAddrs.firstOrNull().orEmpty()}",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -256,9 +289,8 @@ private fun PeerSection(form: CloudSettings, onPaired: (String) -> Unit, onUnpai
         Button(onClick = {
             runCatching { uniffi.vault_stickies_ffi.parsePairLink(link.trim()) }
                 .onSuccess { p ->
-                    CloudSync.pair(ctx, p)
                     link = ""
-                    onPaired("Paired with ${p.name}. Syncing…")
+                    onPair(p)
                 }
                 .onFailure { error = (it as? SyncException)?.text ?: it.message }
         }) { Text("Pair") }

@@ -193,6 +193,10 @@ pub struct SyncOptions {
     /// Identifies the local folder. When it changes, the sync starts over
     /// instead of taking a different folder's notes as deleted.
     pub local_id: String,
+    /// The state file of the other route syncing this folder (the computer
+    /// at home, a server when away); empty when there is only one. It lets
+    /// the first sync over one route tell a stale copy from a real edit.
+    pub sibling_state_path: String,
 }
 
 /// A remote ready to sync with. A paired computer is asked hello first: that
@@ -290,7 +294,11 @@ fn run(store: &dyn LocalStore, remote: RemoteSettings, opts: SyncOptions, state_
     let (r, cfg) = job(remote, &opts)?;
     let path = Path::new(state_path);
     let mut state = SyncState::load(path).map_err(SyncException::from)?;
-    let res = vault_stickies_sync::sync(store, r.remote(), &cfg, &mut state);
+    let sibling = match opts.sibling_state_path.as_str() {
+        "" => None,
+        p => SyncState::load(Path::new(p)).ok(),
+    };
+    let res = vault_stickies_sync::sync_with_sibling(store, r.remote(), &cfg, &mut state, sibling.as_ref());
     // Saved even after an error: what did sync is remembered.
     state.save(path).map_err(SyncException::from)?;
     let mut out = result(res?);
@@ -431,7 +439,7 @@ mod peer_tests {
             ..Default::default()
         };
         assert_eq!(peer_hello(remote.clone(), "Pixel".into()).unwrap(), "Desk");
-        let opts = SyncOptions { vault_path: "ignored".into(), e2e_password: "ignored".into(), device: "Pixel".into(), local_id: "p".into() };
+        let opts = SyncOptions { vault_path: "ignored".into(), e2e_password: "ignored".into(), device: "Pixel".into(), local_id: "p".into(), sibling_state_path: String::new() };
         let state = tmp.path().join("state.json").to_string_lossy().into_owned();
         let r = sync_dir(phone.to_string_lossy().into(), remote.clone(), opts.clone(), state.clone()).unwrap();
         assert_eq!(r.downloaded, vec!["Desk.md"]);
@@ -491,7 +499,7 @@ mod tests {
     }
 
     fn opts(device: &str) -> SyncOptions {
-        SyncOptions { vault_path: "Sticky".into(), e2e_password: "pw".into(), device: device.into(), local_id: device.into() }
+        SyncOptions { vault_path: "Sticky".into(), e2e_password: "pw".into(), device: device.into(), local_id: device.into(), sibling_state_path: String::new() }
     }
 
     #[test]

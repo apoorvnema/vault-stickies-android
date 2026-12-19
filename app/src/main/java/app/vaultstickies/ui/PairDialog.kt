@@ -18,7 +18,8 @@ fun PairDialog(vm: MainViewModel) {
         !s.enabled -> null
         s.backend == "peer" && s.peerFingerprint == p.fingerprint -> null
         s.backend == "peer" -> "This replaces the pairing with ${s.peerName.ifEmpty { "another computer" }}."
-        else -> "This phone stops syncing with your ${if (s.backend == "s3") "S3" else "WebDAV"} server. The computer can keep syncing with it."
+        else -> "Your ${if (s.backend == "s3") "S3" else "WebDAV"} server stays: this phone syncs with the computer on the same Wi-Fi, " +
+            "and with the server when you're away."
     }
     AlertDialog(
         onDismissRequest = { vm.pairRequest = null },

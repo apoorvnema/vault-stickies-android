@@ -35,7 +35,7 @@ class NativeSyncTest {
         peerAddrs = "", peerFingerprint = "", peerToken = "",
     )
 
-    private fun opts(device: String, local: String) = SyncOptions("Sticky", "", device, local)
+    private fun opts(device: String, local: String) = SyncOptions("Sticky", "", device, local, "")
 
     @Test
     fun readsARemotelySyncLink() {

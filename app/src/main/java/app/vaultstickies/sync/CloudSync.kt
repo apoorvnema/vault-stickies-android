@@ -1,6 +1,8 @@
 package app.vaultstickies.sync
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -118,12 +120,25 @@ object CloudSync {
     /** What one sync needs, from the saved settings. */
     data class Job(val remote: RemoteSettings, val opts: SyncOptions, val statePath: String)
 
-    fun job(c: Context, s: CloudSettings = CloudSettings.load(c), secrets: (String) -> String = { Secrets.get(c, it) }): Job {
+    private const val STATE = "sync-state.json"
+    /** The computer's own state when the phone also syncs with a server. */
+    private const val PEER_STATE = "sync-state-peer.json"
+
+    /**
+     * [peer]: sync with the paired computer rather than the server (only
+     * differs from the settings' backend when the phone uses both).
+     */
+    fun job(
+        c: Context,
+        s: CloudSettings = CloudSettings.load(c),
+        secrets: (String) -> String = { Secrets.get(c, it) },
+        peer: Boolean = s.backend == "peer",
+    ): Job {
         val vault = Vault.get(c)
         val place = vault.vaultPlace()
         val vaultName = place?.first ?: STANDALONE_VAULT
         val remote = RemoteSettings(
-            backend = s.backend,
+            backend = if (peer) "peer" else s.backend,
             webdavUrl = s.webdavUrl,
             webdavUser = s.webdavUser,
             webdavPassword = secrets(Secrets.WEBDAV),
@@ -143,8 +158,13 @@ object CloudSync {
             e2ePassword = secrets(Secrets.E2E),
             device = s.device.ifBlank { CloudSettings.defaultDevice() },
             localId = vault.localId,
+            siblingStatePath = "",
         )
-        return Job(remote, opts, File(c.filesDir, "sync-state.json").absolutePath)
+        // Each route keeps its own state; a phone with both lets each one see the other's.
+        val two = s.dual
+        val mine = File(c.filesDir, if (two && peer) PEER_STATE else STATE)
+        val other = File(c.filesDir, if (two && peer) STATE else PEER_STATE)
+        return Job(remote, opts.copy(siblingStatePath = if (two) other.absolutePath else ""), mine.absolutePath)
     }
 
     // ------------------------------------------------------------ running
@@ -159,13 +179,39 @@ object CloudSync {
 
     const val WAITING = "Waiting for Obsidian to finish syncing…"
 
-    /** Runs a sync now, after any sync already running. */
-    suspend fun sync(c: Context): Outcome = withContext(Dispatchers.IO + NonCancellable) {
+    /**
+     * Runs a sync now, after any sync already running. [retryComputer]: try
+     * the paired computer even if it wasn't reachable a moment ago (Sync button).
+     */
+    suspend fun sync(c: Context, retryComputer: Boolean = false): Outcome = withContext(Dispatchers.IO + NonCancellable) {
         val app = c.applicationContext
-        mutex.withLock { runLocked(app) }
+        mutex.withLock { runLocked(app, retryComputer) }
     }
 
-    private suspend fun runLocked(c: Context): Outcome {
+    /** After the computer didn't answer, the server is used for this long without asking it again. */
+    private const val COMPUTER_DOWN_MS = 60_000L
+    @Volatile private var computerDownUntil = 0L
+
+    /**
+     * Which ways to sync, in order: true for the paired computer, false for
+     * the server. A phone with both tries the computer first when it's on
+     * Wi-Fi (or Ethernet) and the computer answered lately, else the server.
+     */
+    fun routes(s: CloudSettings, onLan: Boolean, computerDown: Boolean): List<Boolean> = when {
+        s.backend == "peer" -> listOf(true)
+        !s.dual -> listOf(false)
+        !onLan || computerDown -> listOf(false)
+        else -> listOf(true, false)
+    }
+
+    /** On Wi-Fi or Ethernet, where the computer could be. */
+    fun onLocalNetwork(c: Context): Boolean {
+        val cm = c.getSystemService(ConnectivityManager::class.java) ?: return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork ?: return false) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    private suspend fun runLocked(c: Context, retryComputer: Boolean = false): Outcome {
         val vault = Vault.get(c)
         if (!enabled(c) || !vault.hasFolder()) return Outcome.Off
         // Take turns with Obsidian syncing the same folder on this phone.
@@ -178,10 +224,22 @@ object CloudSync {
         if (ObsidianTurns.obsidianSyncing(vault)) setStatus(c) { it.copy(message = WAITING, updated = now()) }
         if (!ObsidianTurns.take(vault, flag)) return Outcome.Busy
         setStatus(c) { it.copy(syncing = true, updated = now(), message = it.message.takeIf { m -> m != WAITING }) }
-        var out = attempt(c, vault)
-        // The paired computer moved to another address: look for it on the network, then retry once.
-        if (out is Outcome.Failed && out.offline && CloudSettings.load(c).backend == "peer" && rediscover(c)) {
-            out = attempt(c, vault)
+        val routes = routes(settings, onLocalNetwork(c), !retryComputer && now() < computerDownUntil)
+        var out: Outcome = Outcome.Off
+        var computerError: String? = null
+        for (peer in routes) {
+            out = attempt(c, vault, peer)
+            // The paired computer moved to another address: look for it on the network, then retry once.
+            if (peer && out is Outcome.Failed && out.offline && rediscover(c)) out = attempt(c, vault, true)
+            if (peer && settings.dual) {
+                computerDownUntil = if (out is Outcome.Failed && out.offline) now() + COMPUTER_DOWN_MS else 0L
+                if (out is Outcome.Failed && !out.offline) computerError = out.message
+            }
+            if (out !is Outcome.Failed) break
+        }
+        // Synced through the server, but the computer refused (e.g. unpaired there): say so.
+        if (out is Outcome.Done && computerError != null) {
+            out = out.copy(summary = listOfNotNull("Couldn't sync with ${settings.peerName.ifEmpty { "your computer" }}: $computerError", out.summary).joinToString(". "))
         }
         when (out) {
             is Outcome.Done -> {
@@ -192,7 +250,7 @@ object CloudSync {
                 }
             }
             is Outcome.Failed -> {
-                val offline = if (CloudSettings.load(c).backend == "peer") "Computer not reachable (same Wi-Fi? app running?)" else "No connection"
+                val offline = if (settings.backend == "peer") "Computer not reachable (same Wi-Fi? app running?)" else "No connection"
                 setStatus(c) { it.copy(syncing = false, lastError = now(), updated = now(), message = if (out.offline) offline else out.message) }
             }
             Outcome.Off, Outcome.Busy -> {}
@@ -201,10 +259,10 @@ object CloudSync {
         return out
     }
 
-    private fun attempt(c: Context, vault: Vault): Outcome = try {
-        val j = job(c)
+    private fun attempt(c: Context, vault: Vault, peer: Boolean): Outcome = try {
+        val j = job(c, peer = peer)
         val r = syncFolder(VaultFolder(vault), j.remote, j.opts, j.statePath)
-        r.peerAddr?.let { rememberAddr(c, it) }
+        if (peer) r.peerAddr?.let { rememberAddr(c, it) }
         Outcome.Done(r.changedLocal, r.summary)
     } catch (e: SyncException) {
         Outcome.Failed(e.text, e is SyncException.Offline)
@@ -231,37 +289,69 @@ object CloudSync {
 
     // ------------------------------------------------------------ the paired computer
 
-    /** Saves a pairing from the computer's QR code and starts syncing with it. */
-    fun pair(c: Context, p: PairInfo) {
+    /**
+     * Saves a pairing from the computer's QR code and starts syncing with it.
+     * A phone already syncing with a server keeps it, for when it's away from
+     * the computer, unless [peerOnly].
+     */
+    fun pair(c: Context, p: PairInfo, base: CloudSettings = CloudSettings.load(c), peerOnly: Boolean = !base.enabled || base.backend == "peer") {
         val app = c.applicationContext
         Secrets.set(app, Secrets.PEER, p.token)
-        CloudSettings.load(app).copy(
-            enabled = true, backend = "peer",
+        if (base.peerFingerprint != p.fingerprint) File(app.filesDir, PEER_STATE).delete()
+        base.copy(
+            enabled = true, backend = if (peerOnly) "peer" else base.backend, peerNearby = !peerOnly,
             peerAddrs = p.addrs, peerFingerprint = p.fingerprint, peerName = p.name, peerId = p.id,
         ).save(app)
+        computerDownUntil = 0L
         settingsChanged(app)
+    }
+
+    /** Forgets the paired computer. A phone that also used a server keeps syncing with it. */
+    fun unpair(c: Context, base: CloudSettings = CloudSettings.load(c)): CloudSettings {
+        val app = c.applicationContext
+        Secrets.set(app, Secrets.PEER, "")
+        File(app.filesDir, PEER_STATE).delete()
+        val s = base.copy(
+            enabled = base.enabled && base.backend != "peer", peerNearby = false,
+            peerAddrs = emptyList(), peerFingerprint = "", peerName = "", peerId = "",
+        )
+        s.save(app)
+        settingsChanged(app)
+        return s
     }
 
     /**
      * While the app is open with a paired computer: waits on the computer for
      * changes (a long request it answers as soon as its notes change), and
-     * syncs then. Returns when sync is off or set to a server.
+     * syncs then. A phone that also has a server checks the server every
+     * 30 s while the computer isn't reachable. Returns when the computer is
+     * no longer used.
      */
     suspend fun watchPeer(c: Context) = withContext(Dispatchers.IO) {
         val app = c.applicationContext
         var since = ""
+        var wasAway = false
         while (true) {
             val s = CloudSettings.load(app)
-            if (!enabled(app) || s.backend != "peer") return@withContext
-            val j = runCatching { job(app, s) }.getOrNull() ?: return@withContext
-            val token = try {
-                peerWait(j.remote, j.opts.device, since, if (since.isEmpty()) 0uL else 25_000uL)
-            } catch (e: SyncException) {
-                since = ""
-                if (e is SyncException.Offline) rediscover(app)
+            if (!s.usesPeer) return@withContext
+            if (s.dual && !onLocalNetwork(app)) {
+                since = ""; wasAway = true
+                poll(app)
                 kotlinx.coroutines.delay(POLL_MS)
                 continue
             }
+            val j = runCatching { job(app, s, peer = true) }.getOrNull() ?: return@withContext
+            val token = try {
+                peerWait(j.remote, j.opts.device, since, if (since.isEmpty()) 0uL else 25_000uL)
+            } catch (e: SyncException) {
+                since = ""; wasAway = true
+                if (e is SyncException.Offline) rediscover(app)
+                if (s.dual) poll(app)
+                kotlinx.coroutines.delay(POLL_MS)
+                continue
+            }
+            // Back near the computer: sync with it at once.
+            if (wasAway && s.dual) { wasAway = false; sync(app, retryComputer = true) }
             if (since.isNotEmpty() && token != since) sync(app)
             since = token
         }

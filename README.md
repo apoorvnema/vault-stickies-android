@@ -54,6 +54,12 @@ Open source under the MIT license. No account, no tracking. Network use: link pr
   - Notes in app storage go to `Vault Stickies/Sticky` on the server; a picked
     `MyVault/Sticky` folder goes to `MyVault/Sticky`, where Remotely Sync puts it.
   - Passwords are encrypted with a key kept in Android Keystore.
+- **Computer at home, server when away:** with WebDAV or S3 set up, turn on
+  **Use my computer when nearby** (or scan the desktop's pairing QR code). On
+  the same Wi-Fi the phone syncs straight with the computer; on mobile data, or
+  when the computer doesn't answer, it uses the server. Each way keeps its own
+  sync state and knows the other's history, so switching never makes conflict
+  copies or brings deleted notes back.
 - Sync straight with your computer on the same Wi-Fi, with no server or
   account (Settings → Sync → My computer). In the desktop app, open Settings →
   Phones, turn it on and click **Pair a phone…**. Then point the phone's camera

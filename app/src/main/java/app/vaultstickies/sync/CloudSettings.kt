@@ -39,8 +39,16 @@ data class CloudSettings(
     val peerName: String = "",
     /** The computer's id: its mDNS instance name, to find it again on the network. */
     val peerId: String = "",
+    /** With a server backend: also sync straight with the paired computer when it's on the same Wi-Fi. */
+    val peerNearby: Boolean = false,
 ) {
     val paired: Boolean get() = peerFingerprint.isNotEmpty() && peerAddrs.isNotEmpty()
+
+    /** The computer when it's nearby, the server when away. */
+    val dual: Boolean get() = enabled && backend != "peer" && peerNearby && paired
+
+    /** Syncs with the paired computer, alone or with a server. */
+    val usesPeer: Boolean get() = enabled && (backend == "peer" || dual)
 
     companion object {
         private const val PREFS = "cloud"
@@ -65,6 +73,7 @@ data class CloudSettings(
                 peerFingerprint = p.getString("peer_fp", "").orEmpty(),
                 peerName = p.getString("peer_name", "").orEmpty(),
                 peerId = p.getString("peer_id", "").orEmpty(),
+                peerNearby = p.getBoolean("peer_nearby", false),
             )
         }
 
@@ -92,6 +101,7 @@ data class CloudSettings(
             .putString("peer_fp", peerFingerprint)
             .putString("peer_name", peerName)
             .putString("peer_id", peerId)
+            .putBoolean("peer_nearby", peerNearby)
             .apply()
     }
 }
