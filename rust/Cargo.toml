@@ -1,0 +1,37 @@
+[package]
+name = "vault-stickies-ffi"
+version = "0.1.0"
+edition = "2021"
+description = "Kotlin bindings (UniFFI) for the Vault Stickies sync engine"
+license = "MIT"
+publish = false
+
+[lib]
+name = "vault_stickies_ffi"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.33"
+thiserror = "1"
+# The sync engine lives in the desktop app's repository; pinned to a commit.
+vault-stickies-sync = { git = "https://github.com/apoorvnema/vault-stickies", rev = "91c2164343cb922cb05fe1605b3c30831af0d283" }
+
+[dev-dependencies]
+# The desktop's peer server, for the tests.
+vault-stickies-sync = { git = "https://github.com/apoorvnema/vault-stickies", rev = "91c2164343cb922cb05fe1605b3c30831af0d283", features = ["peer-server"] }
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

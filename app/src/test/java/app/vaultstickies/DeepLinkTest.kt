@@ -20,6 +20,16 @@ class DeepLinkTest {
     }
 
     @Test
+    fun pairingLinkIsKeptWhole() {
+        val link = "vaultstickies://pair?n=LAPTOP&id=ab&fp=${"0".repeat(64)}&t=tok&a=192.168.1.5%3A47321"
+        assertEquals(DeepLink.Pair(link), DeepLink.parse(link))
+        // The engine reads it.
+        val p = uniffi.vault_stickies_ffi.parsePairLink(link)
+        assertEquals("LAPTOP", p.name)
+        assertEquals(listOf("192.168.1.5:47321"), p.addrs)
+    }
+
+    @Test
     fun otherLinksAreIgnored() {
         assertNull(DeepLink.parse("https://example.com"))
         assertNull(DeepLink.parse("vaultstickies://unknown"))

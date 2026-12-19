@@ -58,6 +58,8 @@ fun SettingsScreen(vm: MainViewModel) {
             Text("Notes in", style = MaterialTheme.typography.labelLarge)
             Text(vm.folderLabel.ifEmpty { "Not chosen" }, style = MaterialTheme.typography.bodyMedium)
             HorizontalDivider()
+            SyncSettings(onSaved = { vm.loadSync() })
+            HorizontalDivider()
             Text("Updates", style = MaterialTheme.typography.labelLarge)
             Text("Vault Stickies ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodyMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {

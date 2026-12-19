@@ -13,6 +13,11 @@ import app.vaultstickies.data.SyncStatus
 import app.vaultstickies.update.Release
 import app.vaultstickies.update.Updater
 import app.vaultstickies.data.Vault
+import app.vaultstickies.sync.CloudSettings
+import app.vaultstickies.sync.CloudSync
+import app.vaultstickies.sync.text
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import app.vaultstickies.note.NoteFormat
 import app.vaultstickies.widget.Widgets
 import kotlinx.coroutines.NonCancellable
@@ -34,7 +39,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     var hasFolder by mutableStateOf(vault.hasFolder())
         private set
-    /** Obsidian sync report; null hides the Sync button. */
+    /** The app's own sync status, or the Obsidian plugin's report; null hides the Sync button. */
     var sync by mutableStateOf<SyncStatus?>(null)
     /** When Sync was tapped (0 = not waiting). */
     var syncAsked by mutableLongStateOf(0L)
@@ -43,6 +48,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = sync
         if (syncAsked != 0L && (s == null || !s.waiting(syncAsked, System.currentTimeMillis()))) syncAsked = 0L
     }
+
+    init {
+        // The app's own sync: show its progress at once, and reload notes it changed.
+        viewModelScope.launch { CloudSync.status.collect { st -> if (st != null || sync?.app == true) sync = st } }
+        viewModelScope.launch { CloudSync.changes.drop(1).collect { refresh() } }
+    }
+
+    /** A computer's pairing link (its QR code), waiting for the user to confirm. */
+    var pairRequest by mutableStateOf<uniffi.vault_stickies_ffi.PairInfo?>(null)
+
+    fun askPair(link: String) {
+        runCatching { uniffi.vault_stickies_ffi.parsePairLink(link) }
+            .onSuccess { pairRequest = it }
+            .onFailure { error = (it as? uniffi.vault_stickies_ffi.SyncException)?.text ?: "That pairing link doesn't work." }
+    }
+
+    fun confirmPair() {
+        val p = pairRequest ?: return
+        pairRequest = null
+        CloudSync.pair(getApplication(), p)
+        error = "Paired with ${p.name}. Syncing…"
+        syncAsked = System.currentTimeMillis()
+    }
+
+    /** Sync button / pull to refresh, with the app's own sync. */
+    fun syncNow() {
+        syncAsked = System.currentTimeMillis()
+        viewModelScope.launch {
+            val o = CloudSync.sync(getApplication(), retryComputer = true)
+            if (o is CloudSync.Outcome.Failed) error = "Sync failed: ${o.message}"
+            syncAsked = 0L
+        }
+    }
+
+    /**
+     * While the app is in front: sync once, then ask the server every 30 s
+     * whether anything changed (one cheap request).
+     */
+    suspend fun syncWhileOpen() {
+        val app = getApplication<Application>()
+        if (!CloudSync.enabled(app)) return
+        CloudSync.sync(app)
+        // A paired computer tells us about its changes at once.
+        if (CloudSettings.load(app).usesPeer) CloudSync.watchPeer(app)
+        while (true) {
+            delay(CloudSync.POLL_MS)
+            CloudSync.poll(app)
+        }
+    }
+
     // ------------------------------------------------------------ updates
 
     /** A newer release with an APK, once a check found one. */

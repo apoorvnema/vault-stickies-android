@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import app.vaultstickies.note.NoteFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,6 +47,12 @@ class Vault private constructor(private val context: Context?, private val fixed
 
         /** A vault over a given store, for tests. */
         internal fun forTesting(store: Store) = Vault(null, store)
+
+        /** Called after the app changes a note (the cloud sync schedules itself here). */
+        @Volatile var onLocalChange: ((Context) -> Unit)? = null
+
+        /** The app's own sync status, when it syncs by itself; takes the place of the plugin's report. */
+        @Volatile var cloudStatus: (() -> SyncStatus?)? = null
     }
 
     private val ctx: Context get() = context ?: error("No context")
@@ -138,7 +145,89 @@ class Vault private constructor(private val context: Context?, private val fixed
 
     private suspend fun <R> io(block: (Store) -> R): R = withContext(Dispatchers.IO) { block(store()) }
 
-    private suspend fun <R> write(block: (Store) -> R): R = withContext(Dispatchers.IO) { writeLock.withLock { block(store()) } }
+    private suspend fun <R> write(block: (Store) -> R): R {
+        val r = withContext(Dispatchers.IO) { writeLock.withLock { block(store()) } }
+        context?.let { c -> onLocalChange?.invoke(c) }
+        return r
+    }
+
+    // ------------------------------------------------------------ for the sync engine
+    //
+    // Blocking calls made from the sync thread, one write at a time with the
+    // app's own edits. They don't report a local change: the sync made them.
+
+    /** One file in the notes folder, as the sync engine sees it. */
+    data class SyncFile(val name: String, val size: Long, val mtime: Long)
+
+    private fun <R> locked(block: (Store) -> R): R = runBlocking { writeLock.withLock { block(store()) } }
+
+    private fun Store.Entry.toSync() = SyncFile(name, size, modified)
+
+    /** Top-level files (the engine keeps only notes). */
+    fun syncList(): List<SyncFile> = store().let { s -> s.children(s.root).filter { !it.isDir }.map { it.toSync() } }
+
+    fun syncStat(name: String): SyncFile? = store().let { s -> find(s, s.root, name)?.toSync() }
+
+    fun syncRead(name: String): ByteArray = store().let { s ->
+        s.readBytes((find(s, s.root, name) ?: error("$name is gone")).ref)
+    }
+
+    fun syncWrite(name: String, data: ByteArray): SyncFile = locked { s ->
+        val ref = find(s, s.root, name)?.ref ?: s.createFile(s.root, name)
+        s.writeBytes(ref, data)
+        (find(s, s.root, name) ?: error("Could not write $name")).toSync()
+    }
+
+    /** Moves a note deleted on another device to `.trash`, as deleting it here does. */
+    fun syncTrash(name: String): Unit = locked { s ->
+        val e = find(s, s.root, name) ?: return@locked
+        forget(name)
+        val trash = trashDir(s, create = true) ?: error("Could not create .trash")
+        val to = NoteFormat.uniqueName(names(s, trash), NoteFormat.stem(name))
+        s.writeBytes(s.createFile(trash, to), s.readBytes(e.ref))
+        s.delete(e.ref)
+    }
+
+    /**
+     * Small flag files that stay on this device (dot-files never sync), used
+     * to take turns with Obsidian syncing the same folder. Only a picked
+     * folder can be in an Obsidian vault, so app storage has none.
+     */
+    private fun sharedWithObsidian() = fixed != null || (mode == MODE_SAF && hasFolder())
+
+    fun readFlag(name: String): String? = if (!sharedWithObsidian()) null else runCatching {
+        store().let { s -> find(s, s.root, name)?.let { s.read(it.ref) } }
+    }.getOrNull()
+
+    fun writeFlag(name: String, text: String) {
+        if (!sharedWithObsidian()) return
+        runCatching { locked { s -> s.write(find(s, s.root, name)?.ref ?: s.createFile(s.root, name), text) } }
+    }
+
+    fun deleteFlag(name: String) {
+        if (!sharedWithObsidian()) return
+        runCatching { locked { s -> find(s, s.root, name)?.let { s.delete(it.ref) } } }
+    }
+
+    /** Names this notes folder; a sync starts over when it changes. */
+    val localId: String
+        get() = when (mode) {
+            MODE_APP -> "app:" + appDir.absolutePath
+            MODE_SAF -> "saf:$tree|$folderId"
+            else -> fixed?.root ?: ""
+        }
+
+    /**
+     * Where this folder probably sits in an Obsidian vault, as (vault, path):
+     * a picked `MyVault/Sticky` gives ("MyVault", "Sticky"). Null when it
+     * can't be told, e.g. for app storage.
+     */
+    fun vaultPlace(): Pair<String, String>? {
+        if (mode != MODE_SAF) return null
+        val path = folderId?.substringAfter(':')?.trim('/') ?: return null
+        val parts = path.split('/').filter { it.isNotEmpty() }
+        return if (parts.size >= 2) parts[parts.size - 2] to parts.last() else null
+    }
 
     // ------------------------------------------------------------ notes
 
@@ -286,10 +375,12 @@ class Vault private constructor(private val context: Context?, private val fixed
     }
 
     /**
-     * The bridge plugin's report of the last Remotely Save run. Only a picked
-     * folder in an Obsidian vault has one; app storage never does.
+     * The app's own sync status when it syncs with a server; otherwise the
+     * bridge plugin's report of the last Remotely Save run. Only a picked
+     * folder in an Obsidian vault has that; app storage never does.
      */
     suspend fun syncStatus(): SyncStatus? {
+        if (context != null) cloudStatus?.invoke()?.let { return it }
         if (fixed == null && (mode != MODE_SAF || !hasFolder())) return null
         return runCatching { io { s -> find(s, s.root, SyncStatus.FILE)?.let { SyncStatus.parse(s.read(it.ref)) } } }.getOrNull()
     }

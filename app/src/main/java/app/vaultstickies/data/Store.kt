@@ -9,13 +9,15 @@ import java.io.File
 /** A folder tree the notes live in: the app's own storage, or a folder picked through SAF. */
 interface Store {
     /** [ref] identifies a file or folder within the store. */
-    data class Entry(val ref: String, val name: String, val isDir: Boolean, val modified: Long)
+    data class Entry(val ref: String, val name: String, val isDir: Boolean, val modified: Long, val size: Long = 0)
 
     /** The notes folder. */
     val root: String
     fun children(dir: String): List<Entry>
     fun read(ref: String): String
     fun write(ref: String, text: String)
+    fun readBytes(ref: String): ByteArray
+    fun writeBytes(ref: String, data: ByteArray)
     /** Creates an empty file with exactly [name]; returns its ref. */
     fun createFile(dir: String, name: String): String
     fun createDir(dir: String, name: String): String
@@ -31,11 +33,15 @@ class FileStore(dir: File) : Store {
     init { dir.mkdirs() }
 
     override fun children(dir: String): List<Store.Entry> =
-        File(dir).listFiles().orEmpty().map { Store.Entry(it.absolutePath, it.name, it.isDirectory, it.lastModified()) }
+        File(dir).listFiles().orEmpty().map { Store.Entry(it.absolutePath, it.name, it.isDirectory, it.lastModified(), it.length()) }
 
     override fun read(ref: String) = File(ref).readText(Charsets.UTF_8)
 
     override fun write(ref: String, text: String) = File(ref).writeText(text, Charsets.UTF_8)
+
+    override fun readBytes(ref: String) = File(ref).readBytes()
+
+    override fun writeBytes(ref: String, data: ByteArray) = File(ref).writeBytes(data)
 
     override fun createFile(dir: String, name: String): String {
         val f = File(dir, name)
@@ -66,24 +72,29 @@ class SafStore(private val resolver: ContentResolver, private val tree: Uri, ove
 
     override fun children(dir: String): List<Store.Entry> {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir)
-        val cols = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED)
+        val cols = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE)
         val out = mutableListOf<Store.Entry>()
         resolver.query(uri, cols, null, null, null)?.use { c ->
             while (c.moveToNext()) {
                 out += Store.Entry(
                     c.getString(0), c.getString(1) ?: "", c.getString(2) == Document.MIME_TYPE_DIR,
                     if (c.isNull(3)) 0L else c.getLong(3),
+                    if (c.isNull(4)) 0L else c.getLong(4),
                 )
             }
         }
         return out
     }
 
-    override fun read(ref: String): String =
-        resolver.openInputStream(uri(ref))!!.use { it.readBytes().toString(Charsets.UTF_8) }
+    override fun read(ref: String): String = readBytes(ref).toString(Charsets.UTF_8)
 
-    override fun write(ref: String, text: String) {
-        val bytes = text.toByteArray(Charsets.UTF_8)
+    override fun write(ref: String, text: String) = writeBytes(ref, text.toByteArray(Charsets.UTF_8))
+
+    override fun readBytes(ref: String): ByteArray =
+        resolver.openInputStream(uri(ref))!!.use { it.readBytes() }
+
+    override fun writeBytes(ref: String, data: ByteArray) {
+        val bytes = data
         val out = runCatching { resolver.openOutputStream(uri(ref), "wt") }.getOrNull()
             ?: resolver.openOutputStream(uri(ref), "w")!!
         out.use { it.write(bytes) }

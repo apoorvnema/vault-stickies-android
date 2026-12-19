@@ -440,6 +440,11 @@ fun SetupScreen(onAppStorage: () -> Unit, onPick: () -> Unit) {
  * Returns false if nothing was started.
  */
 private fun startSync(ctx: android.content.Context, vm: MainViewModel, s: app.vaultstickies.data.SyncStatus): Boolean {
+    if (s.app) {
+        // The app syncs by itself: no Obsidian needed.
+        vm.syncNow()
+        return true
+    }
     val vault = s.vault
     if (vault.isNullOrEmpty()) {
         android.widget.Toast.makeText(ctx, "Sync needs Obsidian with the Vault Stickies Bridge plugin.", android.widget.Toast.LENGTH_LONG).show()
@@ -457,8 +462,9 @@ private fun startSync(ctx: android.content.Context, vm: MainViewModel, s: app.va
 }
 
 /**
- * Sync with Obsidian, as on the desktop: shows when the vault last synced and
- * opens Obsidian to run Remotely Save (Android won't let it sync in the background).
+ * Shows when the notes last synced. With the app's own sync, a tap syncs now;
+ * otherwise it opens Obsidian to run Remotely Save, as on the desktop
+ * (Android won't let Obsidian sync in the background).
  */
 @Composable
 private fun SyncButton(vm: MainViewModel, s: app.vaultstickies.data.SyncStatus) {
@@ -494,7 +500,7 @@ private fun SyncButton(vm: MainViewModel, s: app.vaultstickies.data.SyncStatus) 
     ) {
         Icon(
             if (failed) Icons.Filled.SyncProblem else Icons.Filled.Sync,
-            "Sync with Obsidian",
+            if (s.app) "Sync now" else "Sync with Obsidian",
             tint = tint,
             modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = -spin },
         )
