@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     vm.error?.let { Toast.makeText(this@MainActivity, it, Toast.LENGTH_LONG).show(); vm.error = null }
                 }
                 FloatHandler()
+                app.vaultstickies.ui.PairDialog(vm)
                 if (!vm.hasFolder) {
                     SetupScreen(onAppStorage = { vm.useAppStorage() }, onPick = { picker.launch(null) })
                 } else {
@@ -99,6 +100,7 @@ class MainActivity : ComponentActivity() {
                 DeepLink.Show -> vm.floatRequest = MainViewModel.FloatRequest(null, showAll = true, fromLink = true)
                 DeepLink.New -> vm.floatRequest = MainViewModel.FloatRequest(null, fromLink = true)
                 is DeepLink.Open -> vm.floatRequest = MainViewModel.FloatRequest(link.note, fromLink = true)
+                is DeepLink.Pair -> vm.askPair(link.link)
                 null -> {}
             }
         }

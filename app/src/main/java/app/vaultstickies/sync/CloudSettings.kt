@@ -18,7 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 data class CloudSettings(
     val enabled: Boolean = false,
-    /** "webdav" or "s3". */
+    /** "webdav", "s3" or "peer" (a paired computer on the same network). */
     val backend: String = "webdav",
     val webdavUrl: String = "",
     val webdavUser: String = "",
@@ -33,7 +33,15 @@ data class CloudSettings(
     val vaultPath: String = "",
     /** Names conflict copies; empty = the phone's model. */
     val device: String = "",
+    /** The paired computer: its addresses (`host:port`, the last one that worked first). */
+    val peerAddrs: List<String> = emptyList(),
+    val peerFingerprint: String = "",
+    val peerName: String = "",
+    /** The computer's id: its mDNS instance name, to find it again on the network. */
+    val peerId: String = "",
 ) {
+    val paired: Boolean get() = peerFingerprint.isNotEmpty() && peerAddrs.isNotEmpty()
+
     companion object {
         private const val PREFS = "cloud"
 
@@ -53,6 +61,10 @@ data class CloudSettings(
                 s3PathStyle = p.getBoolean("s3_path_style", false),
                 vaultPath = p.getString("vault_path", "").orEmpty(),
                 device = p.getString("device", "").orEmpty(),
+                peerAddrs = p.getString("peer_addrs", "").orEmpty().split(',').map(String::trim).filter(String::isNotEmpty),
+                peerFingerprint = p.getString("peer_fp", "").orEmpty(),
+                peerName = p.getString("peer_name", "").orEmpty(),
+                peerId = p.getString("peer_id", "").orEmpty(),
             )
         }
 
@@ -76,6 +88,10 @@ data class CloudSettings(
             .putBoolean("s3_path_style", s3PathStyle)
             .putString("vault_path", vaultPath.trim())
             .putString("device", device.trim())
+            .putString("peer_addrs", peerAddrs.joinToString(","))
+            .putString("peer_fp", peerFingerprint)
+            .putString("peer_name", peerName)
+            .putString("peer_id", peerId)
             .apply()
     }
 }
@@ -89,6 +105,8 @@ object Secrets {
     const val WEBDAV = "webdav_password"
     const val S3 = "s3_secret"
     const val E2E = "e2e_password"
+    /** The paired computer's token for this phone. */
+    const val PEER = "peer_token"
 
     private const val ALIAS = "vault-stickies-sync"
 

@@ -32,6 +32,7 @@ class NativeSyncTest {
     private fun webdav(url: String, dir: String) = RemoteSettings(
         backend = "webdav", webdavUrl = url, webdavUser = "", webdavPassword = "", webdavDir = dir,
         s3Endpoint = "", s3Region = "", s3Bucket = "", s3KeyId = "", s3Secret = "", s3PathStyle = false,
+        peerAddrs = "", peerFingerprint = "", peerToken = "",
     )
 
     private fun opts(device: String, local: String) = SyncOptions("Sticky", "", device, local)

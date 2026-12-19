@@ -8,6 +8,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use vault_stickies_sync::peer::{PairLink, PeerRemote};
+use vault_stickies_sync::remote::folder::PEER_PREFIX;
 use vault_stickies_sync::setup::{self, RemoteSettings as CoreRemote};
 use vault_stickies_sync::{LocalEntry, LocalStore, Remote, SyncConfig, SyncError, SyncReport, SyncState};
 
@@ -35,6 +37,9 @@ impl From<SyncError> for SyncException {
         let msg = e.to_string();
         match e {
             SyncError::Network(_) => SyncException::Offline { msg },
+            SyncError::Http { status: 401 | 403, what } if what.contains("paired") => SyncException::Auth {
+                msg: "This phone is no longer paired with the computer. Pair it again from the desktop app's Settings → Phones.".into(),
+            },
             SyncError::Http { status: 401 | 403, .. } => SyncException::Auth {
                 msg: "The server refused the login. Check the username and password.".into(),
             },
@@ -128,6 +133,10 @@ pub struct RemoteSettings {
     pub s3_key_id: String,
     pub s3_secret: String,
     pub s3_path_style: bool,
+    /// A paired computer ("peer"): `host:port` addresses, comma-separated.
+    pub peer_addrs: String,
+    pub peer_fingerprint: String,
+    pub peer_token: String,
 }
 
 impl From<RemoteSettings> for CoreRemote {
@@ -144,6 +153,10 @@ impl From<RemoteSettings> for CoreRemote {
             s3_key_id: r.s3_key_id,
             s3_secret: r.s3_secret,
             s3_path_style: r.s3_path_style,
+            peer_addrs: r.peer_addrs,
+            peer_fingerprint: r.peer_fingerprint,
+            peer_token: r.peer_token,
+            peer_device: String::new(),
         }
     }
 }
@@ -162,6 +175,9 @@ impl From<CoreRemote> for RemoteSettings {
             s3_key_id: r.s3_key_id,
             s3_secret: r.s3_secret,
             s3_path_style: r.s3_path_style,
+            peer_addrs: r.peer_addrs,
+            peer_fingerprint: r.peer_fingerprint,
+            peer_token: r.peer_token,
         }
     }
 }
@@ -179,10 +195,48 @@ pub struct SyncOptions {
     pub local_id: String,
 }
 
-fn job(remote: RemoteSettings, opts: &SyncOptions) -> Result<(Box<dyn Remote>, SyncConfig), SyncException> {
-    let (r, id) = setup::build_remote(&remote.into()).map_err(settings_err)?;
+/// A remote ready to sync with. A paired computer is asked hello first: that
+/// checks the pairing, tells it this phone's name, and the sync state follows
+/// the computer's notes folder.
+enum Built {
+    Server(Box<dyn Remote>),
+    Peer(PeerRemote),
+}
+
+impl Built {
+    fn remote(&self) -> &dyn Remote {
+        match self {
+            Built::Server(r) => &**r,
+            Built::Peer(p) => p,
+        }
+    }
+    fn peer_addr(&self) -> Option<String> {
+        match self {
+            Built::Peer(p) => p.working_addr(),
+            Built::Server(_) => None,
+        }
+    }
+}
+
+fn core_settings(remote: RemoteSettings, opts: &SyncOptions) -> CoreRemote {
+    let mut c: CoreRemote = remote.into();
+    c.peer_device = opts.device.clone();
+    c
+}
+
+fn job(remote: RemoteSettings, opts: &SyncOptions) -> Result<(Built, SyncConfig), SyncException> {
+    let c = core_settings(remote, opts);
+    if c.backend == "peer" {
+        let peer = setup::build_peer(&c).map_err(settings_err)?;
+        let hello = peer.hello()?;
+        let id = setup::peer_id(&c, &hello);
+        // Peers talk over TLS: no note encryption, the computer's folder layout.
+        let cfg = SyncConfig::new(PEER_PREFIX, "", &opts.device, &format!("{id}|{}", opts.local_id));
+        return Ok((Built::Peer(peer), cfg));
+    }
+    let (r, id) = setup::build_remote(&c).map_err(settings_err)?;
     let cfg = SyncConfig::new(&opts.vault_path, &opts.e2e_password, &opts.device, &format!("{id}|{}", opts.local_id));
-    Ok((r, cfg))
+    Ok((Built::Server(r), cfg))
 }
 
 // ---------------------------------------------------------------- results
@@ -202,6 +256,8 @@ pub struct SyncResult {
     /// A short note for the user, when there is something to say.
     pub summary: Option<String>,
     pub finished_at: i64,
+    /// With a paired computer: the address that answered, to try first next time.
+    pub peer_addr: Option<String>,
 }
 
 fn result(r: SyncReport) -> SyncResult {
@@ -222,6 +278,7 @@ fn result(r: SyncReport) -> SyncResult {
         conflicts: r.conflicts,
         summary: if parts.is_empty() { None } else { Some(parts.join(". ")) },
         finished_at: now_ms(),
+        peer_addr: None,
     }
 }
 
@@ -233,10 +290,12 @@ fn run(store: &dyn LocalStore, remote: RemoteSettings, opts: SyncOptions, state_
     let (r, cfg) = job(remote, &opts)?;
     let path = Path::new(state_path);
     let mut state = SyncState::load(path).map_err(SyncException::from)?;
-    let res = vault_stickies_sync::sync(store, &*r, &cfg, &mut state);
+    let res = vault_stickies_sync::sync(store, r.remote(), &cfg, &mut state);
     // Saved even after an error: what did sync is remembered.
     state.save(path).map_err(SyncException::from)?;
-    Ok(result(res?))
+    let mut out = result(res?);
+    out.peer_addr = r.peer_addr();
+    Ok(out)
 }
 
 // ---------------------------------------------------------------- exported functions
@@ -258,14 +317,15 @@ pub fn sync_dir(dir: String, remote: RemoteSettings, opts: SyncOptions, state_pa
 pub fn remote_has_changes(remote: RemoteSettings, opts: SyncOptions, state_path: String) -> Result<bool, SyncException> {
     let (r, cfg) = job(remote, &opts)?;
     let state = SyncState::load(Path::new(&state_path)).map_err(SyncException::from)?;
-    Ok(vault_stickies_sync::remote_changed(&*r, &cfg, &state)?)
+    Ok(vault_stickies_sync::remote_changed(r.remote(), &cfg, &state)?)
 }
 
 /// The settings screen's "Test connection". Changes nothing.
 #[uniffi::export]
 pub fn test_connection(remote: RemoteSettings, opts: SyncOptions) -> Result<String, SyncException> {
     let (r, cfg) = job(remote, &opts)?;
-    setup::test_connection(&*r, &cfg).map_err(|msg| {
+    let r = r.remote();
+    setup::test_connection(r, &cfg).map_err(|msg| {
         if msg.contains("401") || msg.contains("403") {
             SyncException::Auth { msg: "The server refused the login. Check the username and password.".into() }
         } else {
@@ -290,10 +350,106 @@ pub fn import_remotely_sync_link(link: String) -> Result<ImportedSettings, SyncE
     Ok(ImportedSettings { remote: i.remote.into(), e2e_password: i.e2e_password, vault: i.vault, warnings: i.warnings })
 }
 
+// ---------------------------------------------------------------- paired computer
+
+/// What a computer's pairing link (its QR code) holds.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PairInfo {
+    pub name: String,
+    pub id: String,
+    pub fingerprint: String,
+    pub token: String,
+    pub addrs: Vec<String>,
+}
+
+/// Reads `vaultstickies://pair?...`.
+#[uniffi::export]
+pub fn parse_pair_link(link: String) -> Result<PairInfo, SyncException> {
+    let p = PairLink::parse(&link).map_err(|e| settings_err(e.to_string()))?;
+    Ok(PairInfo { name: p.name, id: p.id, fingerprint: p.fingerprint, token: p.token, addrs: p.addrs })
+}
+
+/// The computer's name, after checking the pairing. `device` is this phone's name.
+#[uniffi::export]
+pub fn peer_hello(remote: RemoteSettings, device: String) -> Result<String, SyncException> {
+    let mut c: CoreRemote = remote.into();
+    c.peer_device = device;
+    let peer = setup::build_peer(&c).map_err(settings_err)?;
+    Ok(peer.hello()?.name)
+}
+
+/// Waits up to `timeout_ms` (at most 30 s) for the computer's notes to change
+/// from `since` (empty: answers at once). Returns the new change token. A
+/// changed token means: sync now.
+#[uniffi::export]
+pub fn peer_wait(remote: RemoteSettings, device: String, since: String, timeout_ms: u64) -> Result<String, SyncException> {
+    let mut c: CoreRemote = remote.into();
+    c.peer_device = device;
+    let peer = setup::build_peer(&c).map_err(settings_err)?;
+    Ok(peer.wait(&since, std::time::Duration::from_millis(timeout_ms))?)
+}
+
 /// Where notes go on the server when the folder isn't in an Obsidian vault.
 #[uniffi::export]
 pub fn standalone_place() -> Vec<String> {
     vec![setup::STANDALONE_VAULT.to_string(), setup::STANDALONE_PATH.to_string()]
+}
+
+#[cfg(test)]
+mod peer_tests {
+    use super::*;
+    use vault_stickies_sync::peer::server::{Gate, Identity, PeerServer, ServerOptions};
+    use vault_stickies_sync::remote::folder::FolderRemote;
+
+    #[test]
+    fn syncs_with_a_paired_computer() {
+        let tmp = tempfile::tempdir().unwrap();
+        let desk = tmp.path().join("desk");
+        let phone = tmp.path().join("phone");
+        std::fs::create_dir_all(&desk).unwrap();
+        std::fs::create_dir_all(&phone).unwrap();
+        std::fs::write(desk.join("Desk.md"), "desk").unwrap();
+        let id = Identity::generate().unwrap();
+        let gate: Arc<Gate> = Arc::new(|t: &str, _: &str| t == "tok");
+        let srv = PeerServer::start(
+            &id,
+            Arc::new(FolderRemote::new(&desk, tmp.path().join("side"))),
+            gate,
+            ServerOptions { name: "Desk".into(), port: 0, advertise: false, public: false },
+        )
+        .unwrap();
+        let addr = format!("127.0.0.1:{}", srv.port());
+        let link = srv.pair_link("tok", Some(vec!["127.0.0.1:9".into(), addr.clone()])).to_link();
+
+        let p = parse_pair_link(link).unwrap();
+        assert_eq!(p.name, "Desk");
+        let remote = RemoteSettings {
+            backend: "peer".into(),
+            peer_addrs: p.addrs.join(","),
+            peer_fingerprint: p.fingerprint.clone(),
+            peer_token: p.token.clone(),
+            ..Default::default()
+        };
+        assert_eq!(peer_hello(remote.clone(), "Pixel".into()).unwrap(), "Desk");
+        let opts = SyncOptions { vault_path: "ignored".into(), e2e_password: "ignored".into(), device: "Pixel".into(), local_id: "p".into() };
+        let state = tmp.path().join("state.json").to_string_lossy().into_owned();
+        let r = sync_dir(phone.to_string_lossy().into(), remote.clone(), opts.clone(), state.clone()).unwrap();
+        assert_eq!(r.downloaded, vec!["Desk.md"]);
+        assert_eq!(r.peer_addr.as_deref(), Some(addr.as_str()));
+        assert!(!remote_has_changes(remote.clone(), opts.clone(), state.clone()).unwrap());
+
+        let t = peer_wait(remote.clone(), "Pixel".into(), String::new(), 0).unwrap();
+        std::fs::write(desk.join("Desk.md"), "edited").unwrap();
+        assert_ne!(peer_wait(remote.clone(), "Pixel".into(), t, 5000).unwrap(), "");
+        assert!(remote_has_changes(remote.clone(), opts.clone(), state.clone()).unwrap());
+
+        // Unpaired (wrong token): a clear message.
+        let bad = RemoteSettings { peer_token: "nope".into(), ..remote };
+        match sync_dir(phone.to_string_lossy().into(), bad, opts, state) {
+            Err(SyncException::Auth { msg }) => assert!(msg.contains("no longer paired"), "{msg}"),
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 #[cfg(test)]

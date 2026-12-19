@@ -54,6 +54,16 @@ Open source under the MIT license. No account, no tracking. Network use: link pr
   - Notes in app storage go to `Vault Stickies/Sticky` on the server; a picked
     `MyVault/Sticky` folder goes to `MyVault/Sticky`, where Remotely Sync puts it.
   - Passwords are encrypted with a key kept in Android Keystore.
+- Sync straight with your computer on the same Wi-Fi, with no server or
+  account (Settings → Sync → My computer). In the desktop app, open Settings →
+  Phones, turn it on and click **Pair a phone…**. Then point the phone's camera
+  at the QR code and tap the link (or paste the link). Your edits reach the
+  computer about 2 s later; while the app is open, the computer's edits show up
+  within a second or two, because the app keeps a request waiting there. Away
+  from home it just waits and catches up when you're back. If the computer's
+  address changes, the app finds it again on the network (mDNS). The
+  connection is encrypted, and the app accepts only the paired computer's
+  certificate.
 - Or sync through Obsidian, as on the desktop: when the notes are in a vault with
   the [Vault Stickies Bridge](https://github.com/apoorvnema/vault-stickies-obsidian)
   plugin (1.1.0 or later) and Remotely Save, the search bar shows **Synced 5 min
@@ -172,7 +182,7 @@ $env:VAULT_STICKY_DIR = "C:\path\to\Vault\Sticky"; .\gradlew.bat testDebugUnitTe
 
 - `note/NoteFormat.kt`: parse/compose, frontmatter edits (mirrors the desktop `lib.rs`)
 - `data/Vault.kt`, `data/Store.kt`: note operations over app storage or a SAF folder, trash
-- `sync/`: the app's own sync: settings and Keystore secrets, WorkManager scheduling, the folder handed to the engine
+- `sync/`: the app's own sync: settings and Keystore secrets, WorkManager scheduling, the folder handed to the engine, finding the paired computer (`PeerFinder`)
 - `rust/`: Kotlin bindings (UniFFI) for the shared Rust sync engine
 - `DeepLink.kt`: `vaultstickies://` link parsing
 - `ui/`: Compose screens (board, editor, trash)

@@ -13,7 +13,9 @@ import app.vaultstickies.data.SyncStatus
 import app.vaultstickies.update.Release
 import app.vaultstickies.update.Updater
 import app.vaultstickies.data.Vault
+import app.vaultstickies.sync.CloudSettings
 import app.vaultstickies.sync.CloudSync
+import app.vaultstickies.sync.text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import app.vaultstickies.note.NoteFormat
@@ -53,6 +55,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { CloudSync.changes.drop(1).collect { refresh() } }
     }
 
+    /** A computer's pairing link (its QR code), waiting for the user to confirm. */
+    var pairRequest by mutableStateOf<uniffi.vault_stickies_ffi.PairInfo?>(null)
+
+    fun askPair(link: String) {
+        runCatching { uniffi.vault_stickies_ffi.parsePairLink(link) }
+            .onSuccess { pairRequest = it }
+            .onFailure { error = (it as? uniffi.vault_stickies_ffi.SyncException)?.text ?: "That pairing link doesn't work." }
+    }
+
+    fun confirmPair() {
+        val p = pairRequest ?: return
+        pairRequest = null
+        CloudSync.pair(getApplication(), p)
+        error = "Paired with ${p.name}. Syncing…"
+        syncAsked = System.currentTimeMillis()
+    }
+
     /** Sync button / pull to refresh, with the app's own sync. */
     fun syncNow() {
         syncAsked = System.currentTimeMillis()
@@ -71,6 +90,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         if (!CloudSync.enabled(app)) return
         CloudSync.sync(app)
+        // A paired computer tells us about its changes at once.
+        if (CloudSettings.load(app).backend == "peer") CloudSync.watchPeer(app)
         while (true) {
             delay(CloudSync.POLL_MS)
             CloudSync.poll(app)

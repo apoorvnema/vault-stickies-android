@@ -21,9 +21,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.vault_stickies_ffi.PairInfo
 import uniffi.vault_stickies_ffi.RemoteSettings
 import uniffi.vault_stickies_ffi.SyncException
 import uniffi.vault_stickies_ffi.SyncOptions
+import uniffi.vault_stickies_ffi.peerWait
 import uniffi.vault_stickies_ffi.remoteHasChanges
 import uniffi.vault_stickies_ffi.syncFolder
 import java.io.File
@@ -131,6 +133,9 @@ object CloudSync {
             s3KeyId = s.s3KeyId,
             s3Secret = secrets(Secrets.S3),
             s3PathStyle = s.s3PathStyle,
+            peerAddrs = s.peerAddrs.joinToString(","),
+            peerFingerprint = s.peerFingerprint,
+            peerToken = secrets(Secrets.PEER),
         )
         val opts = SyncOptions(
             vaultPath = s.vaultPath.ifBlank { place?.second ?: STANDALONE_PATH },
@@ -159,15 +164,10 @@ object CloudSync {
         val vault = Vault.get(c)
         if (!enabled(c) || !vault.hasFolder()) return Outcome.Off
         setStatus(c) { it.copy(syncing = true, updated = now()) }
-        val out = try {
-            val j = job(c)
-            val r = syncFolder(VaultFolder(vault), j.remote, j.opts, j.statePath)
-            Outcome.Done(r.changedLocal, r.summary)
-        } catch (e: SyncException) {
-            Outcome.Failed(e.text, e is SyncException.Offline)
-        } catch (e: Throwable) {
-            // UnsatisfiedLinkError and the like: say so rather than crash a worker.
-            Outcome.Failed(e.message ?: e.javaClass.simpleName, false)
+        var out = attempt(c, vault)
+        // The paired computer moved to another address: look for it on the network, then retry once.
+        if (out is Outcome.Failed && out.offline && CloudSettings.load(c).backend == "peer" && rediscover(c)) {
+            out = attempt(c, vault)
         }
         when (out) {
             is Outcome.Done -> {
@@ -177,12 +177,79 @@ object CloudSync {
                     runCatching { Widgets.refreshAll(c) }
                 }
             }
-            is Outcome.Failed -> setStatus(c) {
-                it.copy(syncing = false, lastError = now(), updated = now(), message = if (out.offline) "No connection" else out.message)
+            is Outcome.Failed -> {
+                val offline = if (CloudSettings.load(c).backend == "peer") "Computer not reachable (same Wi-Fi? app running?)" else "No connection"
+                setStatus(c) { it.copy(syncing = false, lastError = now(), updated = now(), message = if (out.offline) offline else out.message) }
             }
             Outcome.Off -> {}
         }
         return out
+    }
+
+    private fun attempt(c: Context, vault: Vault): Outcome = try {
+        val j = job(c)
+        val r = syncFolder(VaultFolder(vault), j.remote, j.opts, j.statePath)
+        r.peerAddr?.let { rememberAddr(c, it) }
+        Outcome.Done(r.changedLocal, r.summary)
+    } catch (e: SyncException) {
+        Outcome.Failed(e.text, e is SyncException.Offline)
+    } catch (e: Throwable) {
+        // UnsatisfiedLinkError and the like: say so rather than crash a worker.
+        Outcome.Failed(e.message ?: e.javaClass.simpleName, false)
+    }
+
+    /** Puts the computer's address that answered first in line. */
+    private fun rememberAddr(c: Context, addr: String) {
+        val s = CloudSettings.load(c)
+        if (s.peerAddrs.firstOrNull() == addr) return
+        s.copy(peerAddrs = (listOf(addr) + s.peerAddrs.filter { it != addr }).take(6)).save(c)
+    }
+
+    /** Finds the paired computer on the network; true when it was found at a new address. */
+    private suspend fun rediscover(c: Context): Boolean {
+        val s = CloudSettings.load(c)
+        val addr = PeerFinder.find(c, s.peerId) ?: return false
+        if (s.peerAddrs.firstOrNull() == addr) return false
+        rememberAddr(c, addr)
+        return true
+    }
+
+    // ------------------------------------------------------------ the paired computer
+
+    /** Saves a pairing from the computer's QR code and starts syncing with it. */
+    fun pair(c: Context, p: PairInfo) {
+        val app = c.applicationContext
+        Secrets.set(app, Secrets.PEER, p.token)
+        CloudSettings.load(app).copy(
+            enabled = true, backend = "peer",
+            peerAddrs = p.addrs, peerFingerprint = p.fingerprint, peerName = p.name, peerId = p.id,
+        ).save(app)
+        settingsChanged(app)
+    }
+
+    /**
+     * While the app is open with a paired computer: waits on the computer for
+     * changes (a long request it answers as soon as its notes change), and
+     * syncs then. Returns when sync is off or set to a server.
+     */
+    suspend fun watchPeer(c: Context) = withContext(Dispatchers.IO) {
+        val app = c.applicationContext
+        var since = ""
+        while (true) {
+            val s = CloudSettings.load(app)
+            if (!enabled(app) || s.backend != "peer") return@withContext
+            val j = runCatching { job(app, s) }.getOrNull() ?: return@withContext
+            val token = try {
+                peerWait(j.remote, j.opts.device, since, if (since.isEmpty()) 0uL else 25_000uL)
+            } catch (e: SyncException) {
+                since = ""
+                if (e is SyncException.Offline) rediscover(app)
+                kotlinx.coroutines.delay(POLL_MS)
+                continue
+            }
+            if (since.isNotEmpty() && token != since) sync(app)
+            since = token
+        }
     }
 
     /**

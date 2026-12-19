@@ -8,6 +8,7 @@ import java.net.URLDecoder
  * - `vaultstickies://show`: the floating stickies that were open
  * - `vaultstickies://new`: a new sticky
  * - `vaultstickies://open?note=My%20Note.md`: that note as a sticky
+ * - `vaultstickies://pair?...`: pair with a computer (the desktop app's QR code)
  * Like the desktop app, notes open as floating stickies when Android allows it,
  * and in the app's editor otherwise.
  */
@@ -16,6 +17,8 @@ sealed interface DeepLink {
     data object Show : DeepLink
     data object New : DeepLink
     data class Open(val note: String) : DeepLink
+    /** The whole link, read by the sync engine. */
+    data class Pair(val link: String) : DeepLink
 
     companion object {
         const val SCHEME = "vaultstickies"
@@ -34,6 +37,7 @@ sealed interface DeepLink {
             return when (host) {
                 "board", "" -> Board
                 "show" -> Show
+                "pair" -> Pair(s)
                 "new" -> New
                 "open" -> {
                     val n = params["note"]?.trim().orEmpty().substringAfterLast('/')

@@ -113,8 +113,17 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = form.backend == "webdav", onClick = { form = form.copy(backend = "webdav") }, label = { Text("WebDAV") })
         FilterChip(selected = form.backend == "s3", onClick = { form = form.copy(backend = "s3") }, label = { Text("S3") })
+        FilterChip(selected = form.backend == "peer", onClick = { form = form.copy(backend = "peer") }, label = { Text("My computer") })
     }
-    if (form.backend == "s3") {
+    if (form.backend == "peer") {
+        PeerSection(form, onPaired = { form = CloudSettings.load(ctx); message = it }, onUnpair = {
+            Secrets.set(ctx, Secrets.PEER, "")
+            form = form.copy(enabled = false, peerAddrs = emptyList(), peerFingerprint = "", peerName = "", peerId = "")
+            save(ctx, form, typed, cleared)
+            message = "Unpaired. Sync is off."
+            onSaved()
+        })
+    } else if (form.backend == "s3") {
         Field("Endpoint", form.s3Endpoint, "https://s3.us-east-1.amazonaws.com", KeyboardType.Uri) { form = form.copy(s3Endpoint = it) }
         Field("Region", form.s3Region, "us-east-1") { form = form.copy(s3Region = it) }
         Field("Bucket", form.s3Bucket) { form = form.copy(s3Bucket = it) }
@@ -129,14 +138,16 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
         Field("Username", form.webdavUser) { form = form.copy(webdavUser = it) }
         SecretField(ctx, "Password", Secrets.WEBDAV, typed, cleared)
     }
-    SecretField(ctx, "Encryption password (Remotely Sync's, if set)", Secrets.E2E, typed, cleared)
+    if (form.backend != "peer") SecretField(ctx, "Encryption password (Remotely Sync's, if set)", Secrets.E2E, typed, cleared)
 
     var more by remember { mutableStateOf(false) }
     TextButton(onClick = { more = !more }) { Text(if (more) "Fewer options" else "More options") }
     if (more) {
         val job = remember(form) { runCatching { CloudSync.job(ctx, form) { "" } }.getOrNull() }
-        Field("Folder on the server", form.remoteDir, job?.remote?.webdavDir ?: "") { form = form.copy(remoteDir = it) }
-        Field("Notes folder in the vault", form.vaultPath, job?.opts?.vaultPath ?: "") { form = form.copy(vaultPath = it) }
+        if (form.backend != "peer") {
+            Field("Folder on the server", form.remoteDir, job?.remote?.webdavDir ?: "") { form = form.copy(remoteDir = it) }
+            Field("Notes folder in the vault", form.vaultPath, job?.opts?.vaultPath ?: "") { form = form.copy(vaultPath = it) }
+        }
         Field("This device's name", form.device, CloudSettings.defaultDevice()) { form = form.copy(device = it) }
         Text(
             "The server folder is Remotely Sync's base folder (the vault's name unless you changed it there). " +
@@ -212,4 +223,45 @@ private fun SecretField(ctx: Context, label: String, name: String, typed: Mutabl
         trailingIcon = if (saved) ({ TextButton(onClick = { cleared[name] = true; typed[name] = "" }) { Text("Clear") } }) else null,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** Settings → Sync → My computer: pair with the desktop app on the same network. */
+@Composable
+private fun PeerSection(form: CloudSettings, onPaired: (String) -> Unit, onUnpair: () -> Unit) {
+    val ctx = LocalContext.current
+    var link by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    if (form.paired) {
+        Text("Paired with ${form.peerName.ifEmpty { "your computer" }}", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "Syncs whenever this phone and the computer are on the same network and Vault Stickies runs there. " +
+                "Last address: ${form.peerAddrs.firstOrNull().orEmpty()}",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        TextButton(onClick = onUnpair) { Text("Unpair") }
+    } else {
+        Text(
+            "On the computer, open Vault Stickies → Settings → Phones, turn it on and click Pair a phone. " +
+                "Then point this phone's camera at the QR code and tap the link.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    OutlinedTextField(
+        value = link, onValueChange = { link = it; error = null },
+        label = { Text(if (form.paired) "Pair again: paste a link" else "Or paste the link (Copy link on the computer)") },
+        placeholder = { Text("vaultstickies://pair?…") },
+        modifier = Modifier.fillMaxWidth(), singleLine = true,
+    )
+    if (link.isNotBlank()) {
+        Button(onClick = {
+            runCatching { uniffi.vault_stickies_ffi.parsePairLink(link.trim()) }
+                .onSuccess { p ->
+                    CloudSync.pair(ctx, p)
+                    link = ""
+                    onPaired("Paired with ${p.name}. Syncing…")
+                }
+                .onFailure { error = (it as? SyncException)?.text ?: it.message }
+        }) { Text("Pair") }
+    }
+    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
 }
