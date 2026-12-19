@@ -91,6 +91,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import androidx.compose.runtime.mutableIntStateOf
+import app.vaultstickies.sync.CloudSync
 
 @Composable
 fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
@@ -105,6 +111,12 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
     var showColors by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var saved by remember(screen.key) { mutableStateOf("" to "") }
+    /** The note as it was last seen in its file, to notice changes made elsewhere. */
+    var disk by remember(screen.key) { mutableStateOf<Pair<String, String>?>(null) }
+    /** Saves started here whose result isn't in [disk] yet. */
+    var ownWrites by remember(screen.key) { mutableIntStateOf(0) }
+
+    val scope = rememberCoroutineScope()
 
     fun body() = if (rawMode) rawText.text.trimEnd() else state.body()
 
@@ -113,9 +125,20 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
         val b = body()
         if (!finalize && saved == (b to color)) return null
         saved = b to color
-        return vm.saveNote(handle, b, color, pinned, finalize)
+        val job = vm.saveNote(handle, b, color, pinned, finalize)
+        if (!finalize) {
+            ownWrites++
+            scope.launch {
+                try {
+                    job.join()
+                    val id = handle.id
+                    val n = if (id != null) runCatching { vm.vault.read(id) }.getOrNull() else null
+                    if (n != null) disk = n.body to n.color
+                } finally { ownWrites-- }
+            }
+        }
+        return job
     }
-    val scope = rememberCoroutineScope()
 
     fun setSource(on: Boolean) {
         if (on == rawMode) return
@@ -144,6 +167,7 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
             state.load(n.body)
             color = n.color; pinned = n.pinned; updated = n.updated
             saved = n.body to n.color
+            disk = saved
         } else {
             state.load(if (screen.checklist) "- [ ] " else "")
             saved = "" to color
@@ -158,6 +182,36 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
         snapshotFlow { body() to color }.collectLatest {
             delay(800)
             save(finalize = false)
+        }
+    }
+
+    // Changes made elsewhere (the desktop, Obsidian, a sync) show up while the
+    // note is open: checked when a sync finishes and every 2 s.
+    LaunchedEffect(screen.key, loaded) {
+        if (!loaded) return@LaunchedEffect
+        val ticks = flow { while (true) { emit(Unit); delay(2_000) } }
+        merge(ticks, CloudSync.changes.drop(1).map { }).collect {
+            if (ownWrites > 0) return@collect
+            val id = handle.id ?: return@collect
+            val n = runCatching { vm.vault.read(id) }.getOrNull() ?: return@collect
+            if (ownWrites > 0 || handle.id != id) return@collect
+            val now = n.body to n.color
+            val seen = disk
+            disk = now
+            if (seen == null || now == seen) return@collect
+            val local = body() to color
+            if (local == now) { saved = now; return@collect }
+            if (local == saved) {
+                // Nothing typed here since the last save: show the new version.
+                if (rawMode) rawText = TextFieldValue(n.body) else state.load(n.body)
+                color = n.color; pinned = n.pinned; updated = n.updated
+                saved = now
+            } else {
+                // Edited on both sides: keep typing here, save theirs as its own note.
+                runCatching { vm.vault.create(n.color, n.body) }
+                vm.refresh()
+                vm.error = "This note was also changed on another device. That version was saved as a separate note."
+            }
         }
     }
 
