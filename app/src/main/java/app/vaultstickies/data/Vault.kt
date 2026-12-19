@@ -188,6 +188,27 @@ class Vault private constructor(private val context: Context?, private val fixed
         s.delete(e.ref)
     }
 
+    /**
+     * Small flag files that stay on this device (dot-files never sync), used
+     * to take turns with Obsidian syncing the same folder. Only a picked
+     * folder can be in an Obsidian vault, so app storage has none.
+     */
+    private fun sharedWithObsidian() = fixed != null || (mode == MODE_SAF && hasFolder())
+
+    fun readFlag(name: String): String? = if (!sharedWithObsidian()) null else runCatching {
+        store().let { s -> find(s, s.root, name)?.let { s.read(it.ref) } }
+    }.getOrNull()
+
+    fun writeFlag(name: String, text: String) {
+        if (!sharedWithObsidian()) return
+        runCatching { locked { s -> s.write(find(s, s.root, name)?.ref ?: s.createFile(s.root, name), text) } }
+    }
+
+    fun deleteFlag(name: String) {
+        if (!sharedWithObsidian()) return
+        runCatching { locked { s -> find(s, s.root, name)?.let { s.delete(it.ref) } } }
+    }
+
     /** Names this notes folder; a sync starts over when it changes. */
     val localId: String
         get() = when (mode) {

@@ -89,6 +89,7 @@ object CloudSync {
         } else {
             wm.cancelUniqueWork(PERIODIC)
             wm.cancelUniqueWork(NOW)
+            Thread { ObsidianTurns.clear(Vault.get(app)) }.start()
         }
         _status.value = loadStatus(app)
     }
@@ -152,7 +153,11 @@ object CloudSync {
         data class Done(val changedLocal: Boolean, val summary: String?) : Outcome
         data class Failed(val message: String, val offline: Boolean) : Outcome
         data object Off : Outcome
+        /** Obsidian was syncing this folder the whole time; try again soon. */
+        data object Busy : Outcome
     }
+
+    const val WAITING = "Waiting for Obsidian to finish syncing…"
 
     /** Runs a sync now, after any sync already running. */
     suspend fun sync(c: Context): Outcome = withContext(Dispatchers.IO + NonCancellable) {
@@ -163,7 +168,16 @@ object CloudSync {
     private suspend fun runLocked(c: Context): Outcome {
         val vault = Vault.get(c)
         if (!enabled(c) || !vault.hasFolder()) return Outcome.Off
-        setStatus(c) { it.copy(syncing = true, updated = now()) }
+        // Take turns with Obsidian syncing the same folder on this phone.
+        val settings = CloudSettings.load(c)
+        val flag = ObsidianTurns.AppFlag(
+            backend = settings.backend,
+            device = runCatching { job(c, settings).opts.device }.getOrDefault(""),
+            lastOk = _status.value?.lastOk, lastError = _status.value?.lastError,
+        )
+        if (ObsidianTurns.obsidianSyncing(vault)) setStatus(c) { it.copy(message = WAITING, updated = now()) }
+        if (!ObsidianTurns.take(vault, flag)) return Outcome.Busy
+        setStatus(c) { it.copy(syncing = true, updated = now(), message = it.message.takeIf { m -> m != WAITING }) }
         var out = attempt(c, vault)
         // The paired computer moved to another address: look for it on the network, then retry once.
         if (out is Outcome.Failed && out.offline && CloudSettings.load(c).backend == "peer" && rediscover(c)) {
@@ -181,8 +195,9 @@ object CloudSync {
                 val offline = if (CloudSettings.load(c).backend == "peer") "Computer not reachable (same Wi-Fi? app running?)" else "No connection"
                 setStatus(c) { it.copy(syncing = false, lastError = now(), updated = now(), message = if (out.offline) offline else out.message) }
             }
-            Outcome.Off -> {}
+            Outcome.Off, Outcome.Busy -> {}
         }
+        ObsidianTurns.end(vault, if (out is Outcome.Done) flag.copy(lastOk = now(), lastError = null) else flag.copy(lastError = now()))
         return out
     }
 
@@ -294,6 +309,7 @@ object CloudSync {
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result = when (val o = CloudSync.sync(applicationContext)) {
         is CloudSync.Outcome.Failed -> if (o.offline && runAttemptCount < 5) Result.retry() else Result.failure()
+        CloudSync.Outcome.Busy -> if (runAttemptCount < 5) Result.retry() else Result.failure()
         else -> Result.success()
     }
 }
