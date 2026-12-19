@@ -67,7 +67,7 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
         Column(Modifier.weight(1f)) {
             Text("Sync with a server", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "WebDAV (Nextcloud, Koofr…) or S3. Works without Obsidian, and alongside its Remotely Sync plugin.",
+                "WebDAV (Nextcloud, Koofr…) or S3. Works without Obsidian, and alongside its Remotely Save or Remotely Sync plugin.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -80,13 +80,14 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
         return
     }
 
-    // Remotely Sync's "Export settings" link fills the form in one go.
+    // The plugin's export links fill the form. Remotely Save exports in parts
+    // (Basic And Advanced, then the service's part): each fills in what it has.
     if (link == null) {
-        TextButton(onClick = { link = "" }) { Text("Paste a Remotely Sync settings link") }
+        TextButton(onClick = { link = "" }) { Text("Paste a Remotely Save or Sync settings link") }
     } else {
         OutlinedTextField(
             value = link.orEmpty(), onValueChange = { link = it },
-            label = { Text("obsidian://remotely-sync?func=settings…") },
+            label = { Text("obsidian://remotely-save?func=settings…") },
             modifier = Modifier.fillMaxWidth(), minLines = 2,
         )
         Row {
@@ -94,15 +95,22 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
                 runCatching { importRemotelySyncLink(link.orEmpty().trim()) }
                     .onSuccess { i ->
                         val r = i.remote
-                        form = form.copy(
-                            backend = r.backend, webdavUrl = r.webdavUrl, webdavUser = r.webdavUser, remoteDir = r.webdavDir,
-                            s3Endpoint = r.s3Endpoint, s3Region = r.s3Region, s3Bucket = r.s3Bucket, s3KeyId = r.s3KeyId, s3PathStyle = r.s3PathStyle,
-                        )
-                        typed[Secrets.WEBDAV] = r.webdavPassword
-                        typed[Secrets.S3] = r.s3Secret
-                        typed[Secrets.E2E] = i.e2ePassword
+                        if (r.backend.isNotEmpty()) form = form.copy(backend = r.backend)
+                        if (i.connection && r.backend == "webdav") {
+                            form = form.copy(webdavUrl = r.webdavUrl, webdavUser = r.webdavUser, remoteDir = r.webdavDir)
+                            typed[Secrets.WEBDAV] = r.webdavPassword
+                        } else if (i.connection) {
+                            form = form.copy(s3Endpoint = r.s3Endpoint, s3Region = r.s3Region, s3Bucket = r.s3Bucket, s3KeyId = r.s3KeyId, s3PathStyle = r.s3PathStyle)
+                            typed[Secrets.S3] = r.s3Secret
+                        }
+                        i.e2eMethod?.let { form = form.copy(e2eMethod = it) }
+                        i.e2ePassword?.let { pw ->
+                            typed[Secrets.E2E] = pw
+                            if (pw.isEmpty()) cleared[Secrets.E2E] = true else cleared.remove(Secrets.E2E)
+                        }
                         link = null
-                        message = (listOf("Settings from \"${i.vault}\" filled in. Test, then Save.") + i.warnings).joinToString("\n")
+                        val done = if (i.warnings.isEmpty()) "Test, then Save." else ""
+                        message = (listOf("Settings from \"${i.vault}\" filled in. $done".trim()) + i.warnings).joinToString("\n")
                     }
                     .onFailure { message = (it as? SyncException)?.text ?: it.message }
             }) { Text("Use link") }
@@ -142,7 +150,13 @@ fun SyncSettings(onSaved: () -> Unit = {}) {
         SecretField(ctx, "Password", Secrets.WEBDAV, typed, cleared)
     }
     if (form.backend != "peer") {
-        SecretField(ctx, "Encryption password (Remotely Sync's, if set)", Secrets.E2E, typed, cleared)
+        SecretField(ctx, "Encryption password (the plugin's, if set)", Secrets.E2E, typed, cleared)
+        Text("Encryption method (the plugin's \"Encryption Method\")", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val rclone = form.e2eMethod == "rclone-base64"
+            FilterChip(selected = rclone, onClick = { form = form.copy(e2eMethod = "rclone-base64") }, label = { Text("RClone (Remotely Save)") })
+            FilterChip(selected = !rclone, onClick = { form = form.copy(e2eMethod = "openssl-base64") }, label = { Text("OpenSSL (Remotely Sync)") })
+        }
         // The computer at home, this server when away.
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

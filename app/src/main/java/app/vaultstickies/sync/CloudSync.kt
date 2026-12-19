@@ -156,6 +156,7 @@ object CloudSync {
         val opts = SyncOptions(
             vaultPath = s.vaultPath.ifBlank { place?.second ?: STANDALONE_PATH },
             e2ePassword = secrets(Secrets.E2E),
+            e2eMethod = s.e2eMethod,
             device = s.device.ifBlank { CloudSettings.defaultDevice() },
             localId = vault.localId,
             siblingStatePath = "",

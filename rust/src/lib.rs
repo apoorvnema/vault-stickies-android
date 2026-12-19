@@ -186,7 +186,7 @@ impl From<CoreRemote> for RemoteSettings {
 pub struct SyncOptions {
     /// The notes folder's path inside the vault, e.g. "Sticky".
     pub vault_path: String,
-    /// Remotely Sync's encryption password; empty for none.
+    /// The plugin's encryption password; empty for none.
     pub e2e_password: String,
     /// Names conflict copies, e.g. "Pixel 9".
     pub device: String,
@@ -197,6 +197,10 @@ pub struct SyncOptions {
     /// at home, a server when away); empty when there is only one. It lets
     /// the first sync over one route tell a stale copy from a real edit.
     pub sibling_state_path: String,
+    /// The plugin's encryption method: "rclone-base64" (Remotely Save's
+    /// default) or "openssl-base64" (Remotely Sync); empty means openssl.
+    #[uniffi(default = "")]
+    pub e2e_method: String,
 }
 
 /// A remote ready to sync with. A paired computer is asked hello first: that
@@ -239,7 +243,7 @@ fn job(remote: RemoteSettings, opts: &SyncOptions) -> Result<(Built, SyncConfig)
         return Ok((Built::Peer(peer), cfg));
     }
     let (r, id) = setup::build_remote(&c).map_err(settings_err)?;
-    let cfg = SyncConfig::new(&opts.vault_path, &opts.e2e_password, &opts.device, &format!("{id}|{}", opts.local_id));
+    let cfg = SyncConfig::new(&opts.vault_path, &opts.e2e_password, &opts.device, &format!("{id}|{}", opts.local_id)).with_method(&opts.e2e_method);
     Ok((Built::Server(r), cfg))
 }
 
@@ -344,18 +348,32 @@ pub fn test_connection(remote: RemoteSettings, opts: SyncOptions) -> Result<Stri
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ImportedSettings {
+    /// `backend` is set when the link says which service; the connection
+    /// fields only when `connection` is true.
     pub remote: RemoteSettings,
-    pub e2e_password: String,
+    /// The link has the connection (Remotely Save exports it in its own part).
+    pub connection: bool,
+    /// The encryption password, when the link has it (empty: not encrypted).
+    pub e2e_password: Option<String>,
+    /// The encryption method, when the link has it.
+    pub e2e_method: Option<String>,
     /// The vault the settings were exported from.
     pub vault: String,
     pub warnings: Vec<String>,
 }
 
-/// Reads Remotely Sync's "Export settings" link.
+/// Reads a settings link from Remotely Save (one part) or Remotely Sync.
 #[uniffi::export]
 pub fn import_remotely_sync_link(link: String) -> Result<ImportedSettings, SyncException> {
     let i = setup::import_remotely_sync_link(&link).map_err(settings_err)?;
-    Ok(ImportedSettings { remote: i.remote.into(), e2e_password: i.e2e_password, vault: i.vault, warnings: i.warnings })
+    Ok(ImportedSettings {
+        remote: i.remote.into(),
+        connection: i.connection,
+        e2e_password: i.e2e_password,
+        e2e_method: i.e2e_method,
+        vault: i.vault,
+        warnings: i.warnings,
+    })
 }
 
 // ---------------------------------------------------------------- paired computer
@@ -439,7 +457,7 @@ mod peer_tests {
             ..Default::default()
         };
         assert_eq!(peer_hello(remote.clone(), "Pixel".into()).unwrap(), "Desk");
-        let opts = SyncOptions { vault_path: "ignored".into(), e2e_password: "ignored".into(), device: "Pixel".into(), local_id: "p".into(), sibling_state_path: String::new() };
+        let opts = SyncOptions { vault_path: "ignored".into(), e2e_password: "ignored".into(), e2e_method: String::new(), device: "Pixel".into(), local_id: "p".into(), sibling_state_path: String::new() };
         let state = tmp.path().join("state.json").to_string_lossy().into_owned();
         let r = sync_dir(phone.to_string_lossy().into(), remote.clone(), opts.clone(), state.clone()).unwrap();
         assert_eq!(r.downloaded, vec!["Desk.md"]);
@@ -499,7 +517,7 @@ mod tests {
     }
 
     fn opts(device: &str) -> SyncOptions {
-        SyncOptions { vault_path: "Sticky".into(), e2e_password: "pw".into(), device: device.into(), local_id: device.into(), sibling_state_path: String::new() }
+        SyncOptions { vault_path: "Sticky".into(), e2e_password: "pw".into(), e2e_method: String::new(), device: device.into(), local_id: device.into(), sibling_state_path: String::new() }
     }
 
     #[test]
@@ -518,7 +536,8 @@ mod tests {
         let i = import_remotely_sync_link(link.into()).unwrap();
         assert_eq!(i.remote.webdav_url, "https://h/dav");
         assert_eq!(i.remote.webdav_dir, "V");
-        assert_eq!(i.e2e_password, "e");
+        assert_eq!(i.e2e_password.as_deref(), Some("e"));
+        assert!(i.connection);
     }
 
     /// The foreign folder and a plain directory sync with each other through

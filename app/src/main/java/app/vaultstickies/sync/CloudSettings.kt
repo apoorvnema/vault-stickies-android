@@ -41,6 +41,8 @@ data class CloudSettings(
     val peerId: String = "",
     /** With a server backend: also sync straight with the paired computer when it's on the same Wi-Fi. */
     val peerNearby: Boolean = false,
+    /** The plugin's encryption method: "rclone-base64" (Remotely Save's default) or "openssl-base64" (Remotely Sync); empty = openssl. */
+    val e2eMethod: String = "",
 ) {
     val paired: Boolean get() = peerFingerprint.isNotEmpty() && peerAddrs.isNotEmpty()
 
@@ -74,6 +76,7 @@ data class CloudSettings(
                 peerName = p.getString("peer_name", "").orEmpty(),
                 peerId = p.getString("peer_id", "").orEmpty(),
                 peerNearby = p.getBoolean("peer_nearby", false),
+                e2eMethod = p.getString("e2e_method", "").orEmpty(),
             )
         }
 
@@ -102,6 +105,7 @@ data class CloudSettings(
             .putString("peer_name", peerName)
             .putString("peer_id", peerId)
             .putBoolean("peer_nearby", peerNearby)
+            .putString("e2e_method", e2eMethod)
             .apply()
     }
 }
