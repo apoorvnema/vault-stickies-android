@@ -1,0 +1,51 @@
+# XcodeGen spec: `xcodegen generate` (in ios/) writes VaultStickies.xcodeproj.
+# Run ./build-rust.sh first: it builds the Rust sync engine for iOS
+# (Generated/VaultStickiesFFI.xcframework) and its Swift bindings.
+name: VaultStickies
+options:
+  bundleIdPrefix: app.vaultstickies
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  VaultStickies:
+    type: application
+    platform: iOS
+    sources:
+      - VaultStickies
+      - Generated/vault_stickies_ffi.swift
+    dependencies:
+      - framework: Generated/VaultStickiesFFI.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.vaultstickies.ios
+        PRODUCT_NAME: Vault Stickies
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: VaultStickies/Info.plist
+        OTHER_LDFLAGS: ["-lc++"]
+  VaultStickiesTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [VaultStickiesTests]
+    dependencies:
+      - target: VaultStickies
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Vault Stickies.app/Vault Stickies"
+schemes:
+  VaultStickies:
+    build:
+      targets:
+        VaultStickies: all
+        VaultStickiesTests: [test]
+    test:
+      targets: [VaultStickiesTests]
