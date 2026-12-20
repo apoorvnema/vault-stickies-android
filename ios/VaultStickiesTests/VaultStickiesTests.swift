@@ -3,7 +3,7 @@ import XCTest
 
 final class NoteFormatTests: XCTestCase {
     func testRoundTripsFrontMatter() {
-        let src = "---\ncolor: pink\npinned: true\n---\nGroceries\n- [ ] milk\n"
+        let src = "---\ncolor: pink\npinned: true\n---\n\nGroceries\n- [ ] milk\n"
         let p = NoteFormat.parse(src)
         XCTAssertEqual(NoteFormat.colorOf(p.fm), "pink")
         XCTAssertTrue(NoteFormat.isPinned(p.fm))
