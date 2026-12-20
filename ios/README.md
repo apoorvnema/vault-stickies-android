@@ -15,7 +15,7 @@ re-sign.
 1. **Get the app.** Download `VaultStickies-<version>.ipa` from
    [Releases](https://github.com/apoorvnema/vault-stickies-android/releases/latest).
    For an untagged build: on the
-   [iOS workflow runs](https://github.com/apoorvnema/vault-stickies-android/actions/workflows/ios.yml),
+   [Build workflow runs](https://github.com/apoorvnema/vault-stickies-android/actions/workflows/android.yml),
    open the newest green run, then download `Vault-Stickies-iOS` and unzip it.
 2. **Install Sideloadly** on your Windows PC or Mac from
    [sideloadly.io](https://sideloadly.io). On Windows, also install iTunes and iCloud
@@ -67,7 +67,7 @@ open VaultStickies.xcodeproj
 ```
 
 In Xcode, pick your team under **Signing & Capabilities** (a free Apple ID
-works), plug in the phone and press Run. CI (`.github/workflows/ios.yml`)
+works), plug in the phone and press Run. CI (the `ios` job in `.github/workflows/android.yml`)
 does the same on GitHub's macOS runners. It runs the unit tests on a simulator
 and makes the unsigned `.ipa`.
 
