@@ -184,6 +184,10 @@ $env:VAULT_STICKY_DIR = "C:\path\to\Vault\Sticky"; .\gradlew.bat testDebugUnitTe
 - With USB debugging on: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
 - Or copy the APK to the phone and open it (allow installs from that app when asked).
 
+## iPhone and iPad
+
+A SwiftUI version with the same notes and sync is in [`ios/`](ios/). It can be installed without a paid developer account by signing it with a free Apple ID (Sideloadly or AltStore). See [ios/README.md](ios/README.md).
+
 ## Code map
 
 - `note/NoteFormat.kt`: parse/compose, frontmatter edits (mirrors the desktop `lib.rs`)
