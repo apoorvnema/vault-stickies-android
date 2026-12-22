@@ -75,6 +75,8 @@ class EditorState {
     /** The line showing the slash menu, and the menu's filter text. */
     var slash by mutableStateOf<Pair<Long, String>?>(null)
     private var nextKey = 0L
+    /** The loaded body, and the same lines as sorted for display, to tell an unedited note. */
+    private var original = "" to ""
 
     private fun mk(kind: Kind, text: String, raw: String? = null, indent: String = "", marker: String = "-", checked: Boolean = false, level: Int = 1, cursor: Int = text.length) =
         EdLine(nextKey++, kind, indent, marker, checked, level, TextFieldValue(text, TextRange(cursor)), raw)
@@ -91,11 +93,33 @@ class EditorState {
     fun load(body: String) {
         lines.clear()
         lines.addAll(body.split("\n").map(::parseLine))
+        val before = markdown()
+        sortDone()
+        original = before to markdown()
         ensureTrailingText()
         slash = null
     }
 
-    fun body(): String = lines.joinToString("\n") { it.markdown() }.trimEnd()
+    private fun markdown() = lines.joinToString("\n") { it.markdown() }.trimEnd()
+
+    /** The note's Markdown. Until something is edited it is the text as loaded, so opening a note never reorders its file. */
+    fun body(): String = markdown().let { if (it == original.second) original.first else it }
+
+    /** Moves ticked items below the ones still to do, like the desktop. */
+    private fun sortDone() {
+        val order = doneLast(lines.size) { i ->
+            val l = lines[i]
+            when (l.kind) {
+                Kind.TASK -> ListInfo(l.indent.length, l.checked)
+                Kind.BULLET -> ListInfo(l.indent.length, null)
+                else -> null
+            }
+        }
+        if (order.withIndex().all { (i, x) -> i == x }) return
+        val sorted = order.map { lines[it] }
+        lines.clear()
+        lines.addAll(sorted)
+    }
 
     fun index(key: Long?) = lines.indexOfFirst { it.key == key }
 
@@ -257,6 +281,7 @@ class EditorState {
         val l = lines.getOrNull(i) ?: return
         l.checked = !l.checked
         l.raw = null
+        sortDone()
     }
 
     fun remove(i: Int) {

@@ -64,7 +64,7 @@ class CardActions(
 
 /**
  * A Keep-style note card: the note's Markdown in its color. Tasks can be ticked
- * right here, the pin toggles pinning, and a long press opens colors and Delete.
+ * right here by their checkbox (a tap on the text opens the note), the pin toggles pinning, and a long press opens colors and Delete.
  */
 @Composable
 fun NoteCard(note: Note, onOpen: () -> Unit, onToggle: (line: Int, text: String) -> Unit, modifier: Modifier = Modifier, actions: CardActions? = null) {
@@ -84,7 +84,7 @@ fun NoteCard(note: Note, onOpen: () -> Unit, onToggle: (line: Int, text: String)
                 .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            val lines = mdLines(note.body).dropWhile { it is MdLine.Blank }
+            val lines = shownLines(note.body).dropWhile { it is MdLine.Blank }
             if (lines.isEmpty()) Text("Empty note", color = p.faint, fontSize = 14.sp)
             val maxPx = with(androidx.compose.ui.platform.LocalDensity.current) { MAX_BODY.roundToPx() }
             var clipped by remember { mutableStateOf(false) }
@@ -96,7 +96,7 @@ fun NoteCard(note: Note, onOpen: () -> Unit, onToggle: (line: Int, text: String)
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     lines.take(MAX_LINES).forEachIndexed { i, l ->
-                        Box(Modifier.padding(end = if (i == 0 && actions != null) 22.dp else 0.dp)) { MdLineView(l, p, compact = true, onToggle = onToggle) }
+                        Box(Modifier.padding(end = if (i == 0 && actions != null) 22.dp else 0.dp)) { MdLineView(l, p, compact = true, onText = onOpen, onToggle = onToggle) }
                     }
                 }
                 if (clipped) {
@@ -150,27 +150,34 @@ fun NoteCard(note: Note, onOpen: () -> Unit, onToggle: (line: Int, text: String)
     }
 }
 
-/** One Markdown line, for cards and read-only views. */
+/**
+ * One Markdown line, for cards and read-only views. Only a task's checkbox
+ * ticks it; its text takes [onText]. The text needs its own click target:
+ * Compose widens the small checkbox's touch area to 48 dp, which would
+ * otherwise cover the first words.
+ */
 @Composable
-fun MdLineView(line: MdLine, p: Paper, compact: Boolean, onToggle: (Int, String) -> Unit) {
+fun MdLineView(line: MdLine, p: Paper, compact: Boolean, onText: () -> Unit, onToggle: (Int, String) -> Unit) {
     val size = if (compact) 14.sp else 16.sp
     val lh = if (compact) 19.sp else 22.sp
     when (line) {
         is MdLine.Task -> Row(
-            Modifier.fillMaxWidth().padding(start = (line.indent * 6).dp).clip(RoundedCornerShape(4.dp)).clickable { onToggle(line.index, line.text) },
+            Modifier.fillMaxWidth().padding(start = (line.indent * 6).dp),
             verticalAlignment = Alignment.Top,
         ) {
             Icon(
                 if (line.done) Icons.Filled.CheckBox else Icons.Filled.CheckBoxOutlineBlank,
-                if (line.done) "Done" else "Not done",
+                if (line.done) "Mark not done" else "Mark done",
                 tint = p.faint,
-                modifier = Modifier.padding(top = 1.dp, end = 6.dp).size(17.dp),
+                modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { onToggle(line.index, line.text) }
+                    .padding(top = 1.dp, end = 6.dp).size(17.dp),
             )
             Text(
                 inlineMd(line.text, p.ink),
                 color = if (line.done) p.faint else p.ink,
                 fontSize = size, lineHeight = lh,
                 textDecoration = if (line.done) TextDecoration.LineThrough else null,
+                modifier = Modifier.weight(1f).clickable(interactionSource = null, indication = null, onClick = onText),
             )
         }
         is MdLine.Bullet -> Row(Modifier.padding(start = (line.indent * 6).dp)) {

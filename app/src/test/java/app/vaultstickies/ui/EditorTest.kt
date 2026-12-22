@@ -50,6 +50,39 @@ class EditorTest {
         assertEquals(Kind.TEXT, st.lines.last().kind) // a text line after the link card
     }
 
+    // Same cases as the iPhone app's DoneLastTests.
+    @Test
+    fun tickedItemsShowLastAndKeepTheirLines() {
+        val body = "Shopping\n- [x] Milk\n  - [ ] skimmed\n- [ ] Bread\n- [x] Eggs\n- [ ] Tea\n\nAfter"
+        assertEquals(listOf(0, 3, 5, 1, 2, 4, 6, 7), shownLines(body).map { it.index })
+        assertEquals(listOf(1, 0, 2, 4, 3), shownLines("- [x] a\n- [ ] b\nText\n- [x] c\n- [ ] d").map { it.index })
+        // Nested items are sorted too, inside their parent.
+        assertEquals(listOf(0, 2, 1, 3), shownLines("- [ ] a\n  - [x] b\n  - [ ] c\n- [ ] d").map { it.index })
+    }
+
+    @Test
+    fun tickingMovesTheItemToTheBottomOfItsList() {
+        val st = EditorState()
+        st.load("List\n- [ ] a\n  - note\n- [ ] b\n- [ ] c\n\nAfter")
+        val a = st.lines[1].key
+        st.toggleChecked(1)
+        assertEquals("List\n- [ ] b\n- [ ] c\n- [x] a\n  - note\n\nAfter", st.body())
+        assertEquals(3, st.index(a)) // the same line, so the cursor stays with it
+        st.toggleChecked(3)
+        assertEquals("List\n- [ ] b\n- [ ] c\n- [ ] a\n  - note\n\nAfter", st.body())
+    }
+
+    @Test
+    fun openingANoteDoesNotRewriteItsOrder() {
+        val body = "- [x] a\n- [ ] b"
+        val st = EditorState()
+        st.load(body)
+        assertEquals("b", st.lines[0].text)
+        assertEquals(body, st.body()) // unedited: nothing to save
+        type(st, 0, "bb")
+        assertEquals("- [ ] bb\n- [x] a", st.body())
+    }
+
     @Test
     fun blockShortcuts() {
         val st = EditorState()

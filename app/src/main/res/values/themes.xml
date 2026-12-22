@@ -1,7 +1,10 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.VaultStickies" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#FBFAF6</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+        <!-- The app is always light. Without this, a phone in dark mode repaints
+             the text white and leaves the light note colors behind it. -->
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
     </style>
 </resources>

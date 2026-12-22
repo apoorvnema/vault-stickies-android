@@ -137,28 +137,38 @@ class RefreshAction : ActionCallback {
     }
 }
 
-/** One Markdown line in a widget. Tasks get a real checkbox that can be ticked. */
+/**
+ * One Markdown line in a widget. Tasks get a real checkbox that can be ticked;
+ * its text is separate, so a tap there opens the note like the rest of the card.
+ */
 @Composable
 fun WidgetLine(noteId: String, line: MdLine, p: Paper, size: Float = 13f) {
     val ink = Widgets.color(p.ink)
     val faint = Widgets.color(p.faint)
     val style = TextStyle(color = ink, fontSize = size.sp)
     when (line) {
-        is MdLine.Task -> CheckBox(
-            checked = line.done,
-            onCheckedChange = actionRunCallback<ToggleTaskAction>(
-                actionParametersOf(KEY_NOTE to noteId, KEY_LINE to line.index, KEY_TEXT to line.text),
-            ),
-            text = plainMd(line.text),
-            style = TextStyle(
-                color = if (line.done) faint else ink,
-                fontSize = size.sp,
-                textDecoration = if (line.done) TextDecoration.LineThrough else TextDecoration.None,
-            ),
-            colors = CheckboxDefaults.colors(checkedColor = faint, uncheckedColor = faint),
-            maxLines = 3,
-            modifier = GlanceModifier.padding(start = (line.indent * 6).dp),
-        )
+        is MdLine.Task -> Row(
+            GlanceModifier.fillMaxWidth().padding(start = (line.indent * 6).dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CheckBox(
+                checked = line.done,
+                onCheckedChange = actionRunCallback<ToggleTaskAction>(
+                    actionParametersOf(KEY_NOTE to noteId, KEY_LINE to line.index, KEY_TEXT to line.text),
+                ),
+                colors = CheckboxDefaults.colors(checkedColor = faint, uncheckedColor = faint),
+            )
+            Text(
+                plainMd(line.text),
+                style = TextStyle(
+                    color = if (line.done) faint else ink,
+                    fontSize = size.sp,
+                    textDecoration = if (line.done) TextDecoration.LineThrough else TextDecoration.None,
+                ),
+                maxLines = 3,
+                modifier = GlanceModifier.defaultWeight(),
+            )
+        }
         is MdLine.Bullet -> Text("•  " + plainMd(line.text), style = style, maxLines = 3, modifier = GlanceModifier.padding(start = (line.indent * 6).dp))
         is MdLine.Numbered -> Text("${line.number}. " + plainMd(line.text), style = style, maxLines = 3)
         is MdLine.Heading -> Text(plainMd(line.text), style = TextStyle(color = ink, fontSize = (size + 2).sp, fontWeight = FontWeight.Bold), maxLines = 2)

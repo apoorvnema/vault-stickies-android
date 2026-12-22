@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +40,7 @@ import app.vaultstickies.data.Note
 import app.vaultstickies.data.Vault
 import app.vaultstickies.ui.NoteCard
 import app.vaultstickies.ui.SetupScreen
+import app.vaultstickies.ui.setUpWindow
 import app.vaultstickies.ui.StickiesTheme
 import app.vaultstickies.widget.SingleNoteWidget
 import app.vaultstickies.widget.Widgets
@@ -51,7 +51,7 @@ class ConfigureActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpWindow()
         val appWidgetId = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val result = Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         setResult(RESULT_CANCELED, result)

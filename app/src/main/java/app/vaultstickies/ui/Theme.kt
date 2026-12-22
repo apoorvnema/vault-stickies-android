@@ -1,5 +1,10 @@
 package app.vaultstickies.ui
 
+import android.os.Build
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -24,6 +29,18 @@ val PAPERS: Map<String, Paper> = mapOf(
 fun paperOf(color: String): Paper = PAPERS[color] ?: PAPERS.getValue("yellow")
 
 val Highlight = Color(0xFFFFE066)
+
+/** Keeps a dark-mode phone from recoloring this view: the app has its own light colors. */
+fun View.keepOwnColors() {
+    if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
+}
+
+/** Edge to edge with dark status bar icons, since the app is light even when the phone is in dark mode. */
+fun ComponentActivity.setUpWindow() {
+    val light = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+    enableEdgeToEdge(statusBarStyle = light, navigationBarStyle = light)
+    window.decorView.keepOwnColors()
+}
 
 @Composable
 fun StickiesTheme(content: @Composable () -> Unit) {

@@ -1,5 +1,6 @@
 package app.vaultstickies.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +71,9 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -226,6 +230,13 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
     BackHandler { if (state.slash != null) state.slash = null else close() }
 
     val p = paperOf(color)
+    // The note's color runs behind the status bar: light icons on a charcoal note.
+    val view = LocalView.current
+    DisposableEffect(view, p) {
+        val bars = (view.context as? Activity)?.window?.let { WindowCompat.getInsetsController(it, view) }
+        bars?.isAppearanceLightStatusBars = p.paper.luminance() > 0.5f
+        onDispose { bars?.isAppearanceLightStatusBars = true }
+    }
     Column(Modifier.fillMaxSize().background(p.paper).statusBarsPadding().navigationBarsPadding().imePadding()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(p.bar).padding(horizontal = 4.dp)) {
             IconButton(onClick = { close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = p.ink) }

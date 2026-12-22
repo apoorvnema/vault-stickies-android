@@ -38,7 +38,7 @@ import app.vaultstickies.MainActivity
 import app.vaultstickies.data.Note
 import app.vaultstickies.data.Vault
 import app.vaultstickies.ui.MdLine
-import app.vaultstickies.ui.mdLines
+import app.vaultstickies.ui.shownLines
 import app.vaultstickies.ui.paperOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,7 +109,7 @@ fun MessageBox(text: String, modifier: GlanceModifier) {
 @Composable
 fun NoteTile(context: Context, n: Note, maxLines: Int) {
     val p = paperOf(n.color)
-    val lines = mdLines(n.body).dropWhile { it is MdLine.Blank }
+    val lines = shownLines(n.body).dropWhile { it is MdLine.Blank }
     Column(
         GlanceModifier.fillMaxWidth().background(ImageProvider(Widgets.paperRes(n.color))).padding(horizontal = 10.dp, vertical = 8.dp)
             .clickable(actionStartActivity(Widgets.openNote(context, n.id))),
@@ -154,7 +154,7 @@ class SingleNoteWidget : GlanceAppWidget() {
                 }
             } else {
                 val p = paperOf(note.color)
-                val lines = mdLines(note.body).dropWhile { it is MdLine.Blank }
+                val lines = shownLines(note.body).dropWhile { it is MdLine.Blank }
                 LazyColumn(
                     GlanceModifier.fillMaxSize().appWidgetBackground().background(ImageProvider(Widgets.paperRes(note.color))).padding(12.dp),
                 ) {

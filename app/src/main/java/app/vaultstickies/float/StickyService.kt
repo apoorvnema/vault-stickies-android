@@ -38,6 +38,7 @@ import app.vaultstickies.R
 import app.vaultstickies.data.Vault
 import app.vaultstickies.note.NoteFormat
 import app.vaultstickies.ui.EditorState
+import app.vaultstickies.ui.keepOwnColors
 import app.vaultstickies.ui.StickiesTheme
 import app.vaultstickies.widget.Widgets
 import kotlinx.coroutines.CoroutineScope
@@ -189,6 +190,7 @@ class StickyService : LifecycleService(), SavedStateRegistryOwner, ViewModelStor
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
                 setContent { StickiesTheme { FloatingSticky(this@Sticky) } }
             }
+            frame.keepOwnColors()
             frame.addView(cv)
             wm.addView(frame, params)
             load()

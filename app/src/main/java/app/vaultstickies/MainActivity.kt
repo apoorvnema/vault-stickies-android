@@ -6,7 +6,6 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +25,7 @@ import app.vaultstickies.float.Stickies
 import app.vaultstickies.ui.EditorScreen
 import app.vaultstickies.ui.NotesScreen
 import app.vaultstickies.ui.SetupScreen
+import app.vaultstickies.ui.setUpWindow
 import app.vaultstickies.ui.StickiesTheme
 import app.vaultstickies.ui.TrashScreen
 import kotlinx.coroutines.launch
@@ -41,7 +41,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        setUpWindow()
         if (savedInstanceState == null) handle(intent)
         vm.checkForUpdates(auto = true) // at most once a day; silent when offline
 
