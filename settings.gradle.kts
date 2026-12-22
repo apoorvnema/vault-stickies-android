@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "vault-stickies-android"
+rootProject.name = "vault-stickies-mobile"
 include(":app")

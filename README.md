@@ -1,7 +1,7 @@
 # Vault Stickies for Android
 
 Sticky notes on your phone, stored as plain Markdown in your Obsidian vault.
-It is the Android companion of the [Vault Stickies desktop app](https://github.com/apoorvnema/vault-stickies): both read and
+It is the Android companion of the [Vault Stickies desktop app](https://github.com/apoorvnema/vault-stickies-desktop): both read and
 write the same files, so notes show up everywhere after your vault syncs.
 
 Open source under the MIT license. No account, no tracking. Network use: link previews, checking GitHub releases for updates, and syncing with your own server if you set that up.
@@ -179,7 +179,7 @@ $env:VAULT_STICKY_DIR = "C:\path\to\Vault\Sticky"; .\gradlew.bat testDebugUnitTe
 
 ## Install on a phone
 
-- Signed APKs are on the [Releases](https://github.com/apoorvnema/vault-stickies-android/releases) page. A signed APK won't install over a debug build (different key): uninstall the debug build first. Notes in a picked vault folder stay; notes in app storage are removed with the app.
+- Signed APKs are on the [Releases](https://github.com/apoorvnema/vault-stickies-mobile/releases) page. A signed APK won't install over a debug build (different key): uninstall the debug build first. Notes in a picked vault folder stay; notes in app storage are removed with the app.
 
 - With USB debugging on: `adb install -r app/build/outputs/apk/debug/app-debug.apk`
 - Or copy the APK to the phone and open it (allow installs from that app when asked).

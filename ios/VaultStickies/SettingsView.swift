@@ -33,7 +33,7 @@ struct SettingsView: View {
                 }
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                    Link("Vault Stickies on GitHub", destination: URL(string: "https://github.com/apoorvnema/vault-stickies-android")!)
+                    Link("Vault Stickies on GitHub", destination: URL(string: "https://github.com/apoorvnema/vault-stickies-mobile")!)
                 }
             }
             .navigationTitle("Settings")

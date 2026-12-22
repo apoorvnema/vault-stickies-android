@@ -13,9 +13,9 @@ again, with at most 3 such apps on a phone at once. Your notes stay when you
 re-sign.
 
 1. **Get the app.** Download `VaultStickies-<version>.ipa` from
-   [Releases](https://github.com/apoorvnema/vault-stickies-android/releases/latest).
+   [Releases](https://github.com/apoorvnema/vault-stickies-mobile/releases/latest).
    For an untagged build: on the
-   [Build workflow runs](https://github.com/apoorvnema/vault-stickies-android/actions/workflows/android.yml),
+   [Build workflow runs](https://github.com/apoorvnema/vault-stickies-mobile/actions/workflows/android.yml),
    open the newest green run, then download `Vault-Stickies-iOS` and unzip it.
 2. **Install Sideloadly** on your Windows PC or Mac from
    [sideloadly.io](https://sideloadly.io). On Windows, also install iTunes and iCloud

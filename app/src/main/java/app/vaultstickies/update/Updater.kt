@@ -23,8 +23,8 @@ data class Release(val version: String, val notes: String, val apkName: String, 
  * system installer. Releases from v0.2.2 on share one key, so they install in place.
  */
 object Updater {
-    const val API = "https://api.github.com/repos/apoorvnema/vault-stickies-android/releases/latest"
-    private const val UA = "vault-stickies-android"
+    const val API = "https://api.github.com/repos/apoorvnema/vault-stickies-mobile/releases/latest"
+    private const val UA = "vault-stickies-mobile"
     private const val DAY = 24 * 60 * 60 * 1000L
 
     data class Asset(val name: String, val url: String, val size: Long)
