@@ -26,13 +26,15 @@ enum Keychain {
 
     static func has(_ name: String) -> Bool { !get(name).isEmpty }
 
-    /// An empty value removes the secret.
-    static func set(_ name: String, _ value: String) {
+    /// An empty value removes the secret. False when the Keychain refused it
+    /// (an app signed without Keychain access, for example).
+    @discardableResult
+    static func set(_ name: String, _ value: String) -> Bool {
         SecItemDelete(query(name) as CFDictionary)
-        guard !value.isEmpty else { return }
+        guard !value.isEmpty else { return true }
         var q = query(name)
         q[kSecValueData as String] = Data(value.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(q as CFDictionary, nil)
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
     }
 }

@@ -32,6 +32,8 @@ final class SyncService: ObservableObject {
         case done(changedLocal: Bool, summary: String?)
         case failed(message: String, offline: Bool)
         case off
+        /// Obsidian was syncing the same folder the whole time: skipped this round.
+        case busy
     }
 
     static let debounce: TimeInterval = 2
@@ -45,6 +47,10 @@ final class SyncService: ObservableObject {
 
     @Published private(set) var settings = SyncSettings.load()
     @Published private(set) var status = Status()
+    /// Obsidian's own sync (the bridge plugin's report), when the notes are in a vault folder.
+    @Published private(set) var obsidian: ObsidianStatus?
+    /// When the Sync button last asked Obsidian to sync (epoch ms; 0 = never).
+    @Published var obsidianAsked: Int64 = 0
 
     let store: NoteStore
     private var debounceTask: Task<Void, Never>?
@@ -52,6 +58,9 @@ final class SyncService: ObservableObject {
     private var computerDownUntil = Date.distantPast
     private let path = NWPathMonitor()
     private var onLan = true
+    /// The app is in the foreground: keep the "while open" loop running.
+    private var active = false
+    private var watcher: Task<Void, Never>?
 
     init(store: NoteStore) {
         self.store = store
@@ -65,7 +74,68 @@ final class SyncService: ObservableObject {
         }
         path.start(queue: .global(qos: .utility))
         store.onLocalChange = { [weak self] in self?.schedule() }
+        store.onFolderChange = { [weak self] in
+            self?.refreshObsidian()
+            self?.restartWatcher()
+        }
+        refreshObsidian()
     }
+
+    // MARK: foreground
+
+    /// The app came to the foreground (true) or left it. While in front, the
+    /// app syncs at once, then watches the computer or checks the server.
+    func setActive(_ a: Bool) {
+        active = a
+        if a { refreshObsidian() }
+        restartWatcher()
+    }
+
+    /// Starts the "while open" loop again, e.g. after pairing or changing
+    /// settings, so a first sync that failed (the Local Network prompt was
+    /// still up, the computer was asleep) is retried without reopening the app.
+    private func restartWatcher() {
+        watcher?.cancel()
+        watcher = nil
+        guard active, settings.enabled else { return }
+        watcher = Task { [weak self] in await self?.whileOpen() }
+    }
+
+    /// Re-reads Obsidian's sync report from the notes folder.
+    func refreshObsidian() {
+        let o = store.readFlag(ObsidianStatus.file).flatMap(ObsidianStatus.parse)
+        if o != obsidian { obsidian = o }
+    }
+
+    /// The Sync button's text: the app's own sync, or Obsidian's.
+    func statusText(now: Date = Date()) -> String? {
+        if settings.enabled {
+            if status.syncing { return "Syncing…" }
+            if let e = status.lastError, status.lastOk.map({ e > $0 }) ?? true { return "Sync failed \(ago(ms(e), now: ms(now)))" }
+            if let ok = status.lastOk { return "Synced \(ago(ms(ok), now: ms(now)))" }
+            return "Sync"
+        }
+        return obsidian?.text(now: ms(now), asked: obsidianAsked)
+    }
+
+    var failed: Bool {
+        if settings.enabled { return !status.syncing && status.lastError.map { e in status.lastOk.map { e > $0 } ?? true } == true }
+        return obsidian.map { !$0.running(now: nowMs()) && $0.failed() } ?? false
+    }
+
+    var busy: Bool {
+        if settings.enabled { return status.syncing }
+        return obsidian.map { $0.running(now: nowMs()) || $0.waiting(asked: obsidianAsked, now: nowMs()) } ?? false
+    }
+
+    /// The link that asks Obsidian to sync this vault and come back, when the
+    /// notes are in a vault and the bridge plugin has reported in.
+    func obsidianSyncLink() -> URL? {
+        guard let v = obsidian?.vault, !v.isEmpty else { return nil }
+        return ObsidianStatus.syncLink(vault: v)
+    }
+
+    private func ms(_ d: Date) -> Int64 { Int64(d.timeIntervalSince1970 * 1000) }
 
     private var stateDir: URL {
         let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -78,8 +148,15 @@ final class SyncService: ObservableObject {
     func update(_ s: SyncSettings) {
         s.save()
         settings = s
-        if s.enabled { schedule(after: 0) } else { status = Status() }
+        if s.enabled {
+            schedule(after: 0)
+        } else {
+            status = Status()
+            // Obsidian no longer needs to wait for the app.
+            store.deleteFlag(ObsidianTurns.appFlag)
+        }
         scheduleBackground()
+        restartWatcher()
     }
 
     /// Saves a pairing from the computer's QR code and starts syncing with it.
@@ -88,7 +165,10 @@ final class SyncService: ObservableObject {
     func pair(_ p: PairInfo, base: SyncSettings? = nil, peerOnly: Bool? = nil) {
         var s = base ?? settings
         let only = peerOnly ?? (!s.enabled || s.backend == "peer")
-        Keychain.set(Keychain.peer, p.token)
+        guard Keychain.set(Keychain.peer, p.token) else {
+            setStatus { $0.lastError = Date(); $0.message = "Couldn't save the pairing: the Keychain refused it. Reinstall the app, then pair again." }
+            return
+        }
         if s.peerFingerprint != p.fingerprint { try? FileManager.default.removeItem(at: stateDir.appendingPathComponent(Self.peerState)) }
         s.enabled = true
         if only { s.backend = "peer" }
@@ -186,8 +266,17 @@ final class SyncService: ObservableObject {
 
     private func run(retryComputer: Bool) async -> Outcome {
         let s = settings
-        guard s.enabled else { return .off }
-        setStatus { $0.syncing = true }
+        guard s.enabled, store.mode != nil else { return .off }
+        // Take turns with Obsidian syncing the same folder on this phone.
+        let shared = store.sharedWithObsidian
+        let dir = store.dir
+        var flag = ObsidianTurns.Flag(backend: s.backend, device: job(s).opts.device,
+                                      lastOk: status.lastOk.map(ms), lastError: status.lastError.map(ms))
+        if shared {
+            if ObsidianTurns.obsidianSyncing(store.readFlag(ObsidianStatus.file)) { setStatus { $0.message = ObsidianTurns.waitingMessage } }
+            guard await takeTurn(flag, dir: dir) else { return .busy }
+        }
+        setStatus { $0.syncing = true; if $0.message == ObsidianTurns.waitingMessage { $0.message = nil } }
         var out: Outcome = .off
         var computerError: String?
         for peer in Self.routes(s, onLan: onLan, computerDown: !retryComputer && Date() < computerDownUntil) {
@@ -217,10 +306,43 @@ final class SyncService: ObservableObject {
         case let .failed(m, offline):
             let off = s.backend == "peer" ? "Computer not reachable (same Wi-Fi? app running?)" : "No connection"
             setStatus { $0.syncing = false; $0.lastError = Date(); $0.message = offline ? off : m }
-        case .off:
+        case .off, .busy:
             setStatus { $0.syncing = false }
         }
+        if shared {
+            flag.syncing = false
+            flag.updated = nowMs()
+            if case .done = out { flag.lastOk = nowMs(); flag.lastError = nil } else { flag.lastError = nowMs() }
+            NoteStore.writeFlag(dir, ObsidianTurns.appFlag, flag.json())
+            refreshObsidian()
+        }
         return out
+    }
+
+    /// Waits until Obsidian isn't syncing, then raises the app's flag. False
+    /// when Obsidian was still syncing after 90 s: skip this run.
+    private func takeTurn(_ flag: ObsidianTurns.Flag, dir: URL, pollMs: UInt64 = 2_000, maxWaitMs: Int64 = 90_000) async -> Bool {
+        let start = nowMs()
+        var f = flag
+        func obsidianBusy() -> Bool {
+            ObsidianTurns.obsidianSyncing(try? String(contentsOf: dir.appendingPathComponent(ObsidianStatus.file), encoding: .utf8))
+        }
+        while true {
+            while obsidianBusy() {
+                if nowMs() - start >= maxWaitMs || Task.isCancelled { return false }
+                try? await Task.sleep(nanoseconds: pollMs * 1_000_000)
+            }
+            f.syncing = true
+            f.updated = nowMs()
+            NoteStore.writeFlag(dir, ObsidianTurns.appFlag, f.json())
+            if !obsidianBusy() { return true }
+            // Both started at once: the app gives way.
+            f.syncing = false
+            f.updated = nowMs()
+            NoteStore.writeFlag(dir, ObsidianTurns.appFlag, f.json())
+            if nowMs() - start >= maxWaitMs || Task.isCancelled { return false }
+            try? await Task.sleep(nanoseconds: pollMs * 1_000_000)
+        }
     }
 
     private func attempt(_ s: SyncSettings, peer: Bool) async -> Outcome {
