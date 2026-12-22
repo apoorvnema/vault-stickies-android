@@ -73,8 +73,11 @@ class NotesWidget : GlanceAppWidget() {
             val rev = currentState(Widgets.REV) ?: 0L
             val filter = Widgets.Filter.of(currentState(Widgets.FILTER))
             val data by produceState(first, rev) { if (rev != 0L) value = loadNotes(context) }
+            val board = actionStartActivity(Widgets.openBoard(context))
+            // A tap on empty space (borders, gaps, below the notes) opens the board.
             Column(
-                GlanceModifier.fillMaxSize().appWidgetBackground().background(ImageProvider(app.vaultstickies.R.drawable.widget_bg)),
+                GlanceModifier.fillMaxSize().appWidgetBackground().background(ImageProvider(app.vaultstickies.R.drawable.widget_bg))
+                    .clickable(board),
             ) {
                 WidgetHeader(context, filter.title, onTitle = settings, subtitle = (data as? WidgetData.Notes)?.sync)
                 when (val d = data) {
@@ -82,10 +85,10 @@ class NotesWidget : GlanceAppWidget() {
                     is WidgetData.Notes -> {
                         val shown = d.notes.filter(filter::keep)
                         if (shown.isEmpty()) {
-                            MessageBox(filter.empty, GlanceModifier)
+                            MessageBox(filter.empty, GlanceModifier.clickable(board))
                         } else LazyColumn(GlanceModifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
                             items(shown.take(40), itemId = { it.id.hashCode().toLong() }) { n ->
-                                Box(GlanceModifier.fillMaxWidth().padding(bottom = 6.dp)) { NoteTile(context, n, maxLines = 6) }
+                                Box(GlanceModifier.fillMaxWidth().padding(bottom = 6.dp).clickable(board)) { NoteTile(context, n, maxLines = 6) }
                             }
                         }
                     }
