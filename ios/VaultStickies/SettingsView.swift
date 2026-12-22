@@ -4,16 +4,32 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var store: NoteStore
     @EnvironmentObject var sync: SyncService
+    @EnvironmentObject var router: AppRouter
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
                 SyncSettingsSection()
-                Section("Notes") {
-                    Text("Your notes are Markdown files in Files › On My iPhone › Vault Stickies › Sticky, the same format as the desktop app and Obsidian.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Text("\(store.notes.count) notes, \(store.trash.count) in the trash").font(.footnote)
+                Section {
+                    LabeledContent("Notes in", value: store.folderLabel)
+                    Button { router.pickFolder() } label: { Label(store.usesAppStorage ? "Pick a folder" : "Pick another folder", systemImage: "folder") }
+                    if !store.usesAppStorage {
+                        Button { store.useAppStorage() } label: { Label("Use app storage", systemImage: "iphone") }
+                    }
+                    Text("\(store.notes.count) notes, \(store.trash.count) in the trash").font(.footnote).foregroundStyle(.secondary)
+                } header: { Text("Notes") } footer: {
+                    Text(store.usesAppStorage
+                         ? "Markdown files in Files › On My iPhone › Stickies › Sticky. Pick a folder to keep them in your Obsidian vault instead (picking the vault uses its Sticky folder)."
+                         : "Markdown files in the folder you picked, shared with Obsidian and its sync. App storage is the app's own folder.")
+                }
+                if !sync.settings.enabled, let o = sync.obsidian {
+                    Section {
+                        LabeledContent("Obsidian", value: o.text(now: nowMs(), asked: sync.obsidianAsked))
+                        if let v = o.vault { LabeledContent("Vault", value: v) }
+                    } header: { Text("Sync through Obsidian") } footer: {
+                        Text("The Vault Stickies Bridge plugin reports Remotely Save's syncs here. Tap the sync status on the board, or pull down, to sync through Obsidian.")
+                    }
                 }
                 Section("About") {
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
@@ -265,10 +281,4 @@ struct SyncSettingsSection: View {
             message = error.localizedDescription
         }
     }
-}
-
-/// Asks before pairing with a computer from a scanned `vaultstickies://pair` link.
-struct PairPrompt: Identifiable {
-    let info: PairInfo
-    var id: String { info.fingerprint }
 }

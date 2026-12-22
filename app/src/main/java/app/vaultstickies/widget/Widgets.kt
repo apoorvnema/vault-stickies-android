@@ -99,6 +99,13 @@ object Widgets {
             .putExtra(MainActivity.EXTRA_NOTE_ID, id)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
+    /** The app's note board, for a tap on a widget's empty space. */
+    fun openBoard(context: Context): Intent =
+        Intent(context, MainActivity::class.java)
+            .setAction(Intent.ACTION_VIEW)
+            .setData(Uri.parse("vaultstickies://board"))
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
     fun newNote(context: Context, checklist: Boolean = false): Intent =
         Intent(context, MainActivity::class.java)
             .setAction(Intent.ACTION_VIEW)
@@ -167,11 +174,14 @@ fun WidgetLine(noteId: String, line: MdLine, p: Paper, size: Float = 13f) {
 fun WidgetHeader(context: Context, title: String, onTitle: Intent? = null, subtitle: String? = null) {
     val ink = Widgets.color(Color(0xFF202124))
     Row(GlanceModifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(GlanceModifier.defaultWeight().let { m -> if (onTitle != null) m.clickable(actionStartActivity(onTitle)) else m }) {
+        // Only the title itself picks which notes to show; the rest of the
+        // header, like the widget's other empty space, opens the board.
+        Column(GlanceModifier.defaultWeight().clickable(actionStartActivity(Widgets.openBoard(context)))) {
             Text(
                 title + if (onTitle != null) "  ▾" else "",
                 style = TextStyle(color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
+                modifier = if (onTitle != null) GlanceModifier.clickable(actionStartActivity(onTitle)) else GlanceModifier,
             )
             if (subtitle != null) Text(subtitle, style = TextStyle(color = Widgets.color(Color(0xFF5F6368)), fontSize = 11.sp), maxLines = 1)
         }

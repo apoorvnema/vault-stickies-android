@@ -92,3 +92,220 @@ final class EngineTests: XCTestCase {
         XCTAssertThrowsError(try testConnection(remote: remote, opts: opts))
     }
 }
+
+/// Where notes live: app storage or a picked folder (an Obsidian vault uses its Sticky folder).
+@MainActor
+final class StorageTests: XCTestCase {
+    private var root: URL!
+    private var defaults: UserDefaults!
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defaults = UserDefaults(suiteName: UUID().uuidString)!
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    func testPickingAVaultUsesItsStickyFolderAndIsRemembered() throws {
+        let vault = root.appendingPathComponent("My Vault")
+        try FileManager.default.createDirectory(at: vault.appendingPathComponent(".obsidian"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: vault.appendingPathComponent("Sticky"), withIntermediateDirectories: true)
+        try Data("Hello from Obsidian".utf8).write(to: vault.appendingPathComponent("Sticky/Hi.md"))
+
+        let store = NoteStore(dir: root, defaults: defaults)
+        try store.useFolder(vault)
+        XCTAssertEqual(store.mode, .folder)
+        XCTAssertEqual(store.dir.lastPathComponent, "Sticky")
+        XCTAssertEqual(store.notes.map(\.id), ["Hi.md"])
+        XCTAssertTrue(store.sharedWithObsidian)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.dir.appendingPathComponent(NoteStore.marker).path))
+
+        // Next launch: the bookmark brings the same folder back.
+        let again = NoteStore(defaults: defaults)
+        XCTAssertEqual(again.mode, .folder)
+        XCTAssertEqual(again.dir.standardizedFileURL.path, store.dir.standardizedFileURL.path)
+        XCTAssertEqual(again.notes.map(\.id), ["Hi.md"])
+    }
+
+    func testAPlainFolderIsUsedAsIs() throws {
+        let folder = root.appendingPathComponent("Notes")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = NoteStore(dir: root, defaults: defaults)
+        try store.useFolder(folder)
+        XCTAssertEqual(store.dir.lastPathComponent, "Notes")
+        store.useAppStorage()
+        XCTAssertEqual(store.mode, .app)
+        XCTAssertFalse(store.sharedWithObsidian)
+        XCTAssertEqual(store.folderLabel, "App storage")
+    }
+
+    func testFlagsOnlyInASharedFolder() throws {
+        let store = NoteStore(dir: root, defaults: defaults)
+        store.writeFlag(ObsidianTurns.appFlag, "{}")
+        XCTAssertNil(store.readFlag(ObsidianTurns.appFlag), "app storage has no flags")
+        try store.useFolder(root)
+        store.writeFlag(ObsidianTurns.appFlag, "{\"x\":1}")
+        XCTAssertEqual(store.readFlag(ObsidianTurns.appFlag), "{\"x\":1}")
+        XCTAssertTrue(store.notes.isEmpty, "flag files are not notes")
+    }
+
+    func testLabels() {
+        XCTAssertEqual(NoteStore.label(for: URL(fileURLWithPath: "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Vault/Sticky")), "iCloud Drive › Vault › Sticky")
+        XCTAssertEqual(NoteStore.label(for: URL(fileURLWithPath: "/private/var/mobile/Library/Mobile Documents/iCloud~md~obsidian/Documents/Vault/Sticky")), "Obsidian › Vault › Sticky")
+        XCTAssertEqual(NoteStore.label(for: URL(fileURLWithPath: "/private/var/mobile/Containers/Shared/AppGroup/X/File Provider Storage/Vault/Sticky")), "On My iPhone › Vault › Sticky")
+    }
+}
+
+/// The board: reorder, pin by dragging, undo a delete.
+@MainActor
+final class BoardTests: XCTestCase {
+    private var dir: URL!
+    private var store: NoteStore!
+
+    override func setUp() async throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        store = NoteStore(dir: dir, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: dir)
+    }
+
+    func testMoveReordersAndPins() {
+        let a = store.create(color: "yellow", body: "A")
+        let b = store.create(color: "yellow", body: "B")
+        let c = store.create(color: "yellow", body: "C")
+        store.saveOrder([a, b, c])
+        XCTAssertEqual(store.notes.map(\.id), [a, b, c])
+        store.move(c, before: a, pinned: false)
+        XCTAssertEqual(store.notes.map(\.id), [c, a, b])
+        // Dropped on the pinned section: pinned, and first.
+        store.move(b, before: nil, pinned: true)
+        XCTAssertEqual(store.notes.first?.id, b)
+        XCTAssertEqual(store.note(b)?.pinned, true)
+        XCTAssertEqual(store.notes.map(\.id), [b, c, a])
+    }
+
+    func testAnEmptyNewNoteDoesNotSync() {
+        var synced = 0
+        store.onLocalChange = { synced += 1 }
+        let id = store.create(color: "yellow", body: "- [ ] ")
+        XCTAssertEqual(synced, 0)
+        store.save(id, body: "Milk", color: nil)
+        XCTAssertEqual(synced, 1)
+    }
+
+    func testUndoDelete() {
+        let id = store.save(store.create(color: "pink", body: ""), body: "Keep me", color: nil, finalize: true)
+        store.delete(id)
+        XCTAssertEqual(store.lastTrashed?.title, "Keep me")
+        XCTAssertTrue(store.notes.isEmpty)
+        store.undoDelete()
+        XCTAssertEqual(store.notes.map(\.id), ["Keep me.md"])
+        XCTAssertNil(store.lastTrashed)
+    }
+}
+
+/// Obsidian's report, the sync link, and taking turns.
+final class ObsidianTests: XCTestCase {
+    func testParsesTheBridgeReport() {
+        let s = ObsidianStatus.parse(#"{"vault":"My Vault","syncing":false,"last_ok":1000,"last_error":null,"updated":1000}"#)
+        XCTAssertEqual(s?.vault, "My Vault")
+        XCTAssertEqual(s?.lastOk, 1000)
+        XCTAssertNil(s?.lastError)
+        XCTAssertNil(ObsidianStatus.parse("not json"))
+        XCTAssertEqual(s?.text(now: 1000 + 5 * 60_000), "Synced 5 min ago")
+    }
+
+    func testSyncLink() {
+        XCTAssertEqual(ObsidianStatus.syncLink(vault: "My Vault")?.absoluteString, "obsidian://vault-stickies?vault=My%20Vault&run=sync&back=1")
+    }
+
+    func testObsidianSyncingIgnoresStaleFlags() {
+        let now: Int64 = 10_000_000
+        XCTAssertTrue(ObsidianTurns.obsidianSyncing(#"{"syncing":true,"updated":\#(now - 1000)}"#, now: now))
+        XCTAssertFalse(ObsidianTurns.obsidianSyncing(#"{"syncing":true,"updated":\#(now - 4 * 60_000)}"#, now: now))
+        XCTAssertFalse(ObsidianTurns.obsidianSyncing(#"{"syncing":false,"updated":\#(now)}"#, now: now))
+        XCTAssertFalse(ObsidianTurns.obsidianSyncing(nil, now: now))
+    }
+
+    func testAppFlagIsJSON() throws {
+        let f = ObsidianTurns.Flag(backend: "peer", device: "iPhone \"X\"", syncing: true, updated: 5, lastOk: 3, lastError: nil)
+        let obj = try JSONSerialization.jsonObject(with: Data(f.json().utf8)) as? [String: Any]
+        XCTAssertEqual(obj?["device"] as? String, "iPhone \"X\"")
+        XCTAssertEqual(obj?["syncing"] as? Bool, true)
+        XCTAssertTrue(obj?["last_error"] is NSNull)
+    }
+}
+
+/// Links from the computer's QR code and the bridge plugin.
+@MainActor
+final class LinkTests: XCTestCase {
+    func testLinksOpenTheRightScreen() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = NoteStore(dir: dir, defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let id = store.save(store.create(color: "yellow", body: ""), body: "My Note", color: nil, finalize: true)
+        let r = AppRouter()
+        r.open(URL(string: "vaultstickies://open?note=My%20Note")!, store: store)
+        XCTAssertEqual(r.editing, id)
+        r.open(URL(string: "vaultstickies://board")!, store: store)
+        XCTAssertNil(r.editing)
+        r.open(URL(string: "vaultstickies://new")!, store: store)
+        XCTAssertNotNil(r.editing)
+        r.open(URL(string: "vaultstickies://pair?nope")!, store: store)
+        if case .error = r.alert {} else { XCTFail("a bad pair link shows an error") }
+    }
+}
+
+/// Markdown on cards and the editor's list rules.
+final class MarkdownTests: XCTestCase {
+    func testParsesLines() {
+        let l = MdLine.parse("# Title\n- [x] done\n  - item\n1. one\n---\nhttps://example.com\n\ntext")
+        XCTAssertEqual(l[0], .heading(index: 0, level: 1, text: "Title"))
+        XCTAssertEqual(l[1], .task(index: 1, indent: 0, done: true, text: "done"))
+        XCTAssertEqual(l[2], .bullet(index: 2, indent: 2, text: "item"))
+        XCTAssertEqual(l[3], .numbered(index: 3, number: "1", text: "one"))
+        XCTAssertEqual(l[4], .rule(index: 4))
+        XCTAssertEqual(l[5], .link(index: 5, title: "", url: "https://example.com"))
+        XCTAssertEqual(l[6], .blank(index: 6))
+        XCTAssertEqual(l[7], .text(index: 7, text: "text"))
+    }
+
+    func testInlineMarkersAreHidden() {
+        let a = InlineMd.attributed("a **b** ==c== [d](https://x.y)", ink: .black)
+        XCTAssertEqual(String(a.characters), "a b c d")
+    }
+
+    func testListEditing() {
+        XCTAssertEqual(MdEdit.continuation(MdEdit.prefix("  - [x] milk")), "  - [ ] ")
+        XCTAssertEqual(MdEdit.continuation(MdEdit.prefix("- bread")), "- ")
+        XCTAssertEqual(MdEdit.continuation(MdEdit.prefix("3. three")), "4. ")
+        XCTAssertEqual(MdEdit.continuation(MdEdit.prefix("plain")), "")
+        XCTAssertEqual(MdEdit.toggle("milk", to: .task), "- [ ] milk")
+        XCTAssertEqual(MdEdit.toggle("- [ ] milk", to: .task), "milk")
+        XCTAssertEqual(MdEdit.toggle("- [ ] milk", to: .bullet), "- milk")
+        XCTAssertEqual(MdEdit.indent("- milk", by: 2), "  - milk")
+        XCTAssertEqual(MdEdit.indent("  - milk", by: -2), "- milk")
+        XCTAssertEqual(MdEdit.indent("text", by: 2), "text")
+        XCTAssertEqual(MdEdit.cycleHeading("Title"), "# Title")
+        XCTAssertEqual(MdEdit.cycleHeading("### Title"), "Title")
+    }
+}
+
+final class DoneLastTests: XCTestCase {
+    func testTickedItemsGoLastAndKeepTheirLines() {
+        let body = "Shopping\n- [x] Milk\n  - [ ] skimmed\n- [ ] Bread\n- [x] Eggs\n- [ ] Tea\n\nAfter"
+        let order = MdLine.doneLast(MdLine.parse(body)).map(\.index)
+        XCTAssertEqual(order, [0, 3, 5, 1, 2, 4, 6, 7])
+    }
+
+    func testSeparateListsStaySeparate() {
+        let body = "- [x] a\n- [ ] b\nText\n- [x] c\n- [ ] d"
+        XCTAssertEqual(MdLine.doneLast(MdLine.parse(body)).map(\.index), [1, 0, 2, 4, 3])
+    }
+}
+

@@ -42,6 +42,18 @@ others, use TestFlight.
 
 ## Sync
 
+## Where the notes live
+
+On first launch, choose **Use app storage** (Files › On My iPhone › Stickies) or
+**Pick a folder**, for example your Obsidian vault in Files › On My iPhone ›
+Obsidian or in iCloud Drive. Picking the vault itself uses its `Sticky`
+folder. Change it later in **⋯ › Pick a folder** or Settings. With the Vault
+Stickies Bridge plugin in that vault, the board shows Obsidian's last sync,
+and tapping it (or pulling down) asks Obsidian to sync. When the app also
+syncs by itself, it takes turns with Obsidian, as on Android.
+
+## Sync
+
 Open **⋯ › Settings › Sync**. The settings are the same as on Android:
 
 - **WebDAV** or **S3**: the same server and folder as Obsidian's Remotely Save
@@ -74,7 +86,11 @@ and makes the unsigned `.ipa`.
 ## Code map
 
 - `VaultStickies/NoteFormat.swift`: parse and compose notes, frontmatter (a port of `NoteFormat.kt`)
-- `VaultStickies/NoteStore.swift`: notes and trash in `Documents/Sticky`, board order
+- `VaultStickies/NoteStore.swift`: where notes live (app storage, or a folder picked in Files; a vault uses its `Sticky` folder), notes and trash, board order, undo
+- `VaultStickies/ObsidianBridge.swift`: the bridge plugin's sync report, the link that asks Obsidian to sync, and taking turns with it (a port of `SyncStatus.kt` and `ObsidianTurns.kt`)
+- `VaultStickies/Markdown.swift`: Markdown on cards and in the preview, link cards (a port of `Markdown.kt`)
+- `VaultStickies/MarkdownEditor.swift`: the editor's text view: live styling, list continuation, checkboxes, formatting bar (the rules of `EditorState.kt`)
+- `VaultStickies/App.swift`: setup screen, `vaultstickies://` links (`pair`, `board`, `new`, `open?note=`), one alert for links
 - `VaultStickies/SyncService.swift`: when and how to sync (a port of `CloudSync.kt`), finding the computer with Bonjour
 - `VaultStickies/FileFolder.swift`: the notes folder as the Rust engine sees it
 - `VaultStickies/*View.swift`: the screens
