@@ -96,6 +96,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // The widget tests run on Robolectric, which needs the app's resources.
+    testOptions { unitTests.isIncludeAndroidResources = true }
     sourceSets["main"].java.srcDir(bindingsDir)
     sourceSets["main"].jniLibs.srcDir(jniLibsDir)
 }
@@ -142,5 +144,6 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("net.java.dev.jna:jna:5.14.0") // desktop natives for the JVM tests
 }

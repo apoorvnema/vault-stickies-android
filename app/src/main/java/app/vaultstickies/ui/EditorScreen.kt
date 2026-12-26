@@ -124,12 +124,12 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
 
     fun body() = if (rawMode) rawText.text.trimEnd() else state.body()
 
-    fun save(finalize: Boolean): Job? {
+    fun save(finalize: Boolean, typing: Boolean = false): Job? {
         if (!loaded) return null
         val b = body()
         if (!finalize && saved == (b to color)) return null
         saved = b to color
-        val job = vm.saveNote(handle, b, color, pinned, finalize)
+        val job = vm.saveNote(handle, b, color, pinned, finalize, typing)
         if (!finalize) {
             ownWrites++
             scope.launch {
@@ -185,7 +185,7 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
         if (!loaded) return@LaunchedEffect
         snapshotFlow { body() to color }.collectLatest {
             delay(800)
-            save(finalize = false)
+            save(finalize = false, typing = true)
         }
     }
 
@@ -222,7 +222,7 @@ fun EditorScreen(vm: MainViewModel, screen: Screen.Editor) {
     // Save when the app goes to the background.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, screen.key) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) save(finalize = false) }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP && save(finalize = false) == null) vm.refreshWidgets() }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }

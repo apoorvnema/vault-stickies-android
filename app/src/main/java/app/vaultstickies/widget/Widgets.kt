@@ -3,6 +3,7 @@ package app.vaultstickies.widget
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -17,7 +18,6 @@ import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.CheckBox
 import androidx.glance.appwidget.CheckboxDefaults
-import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -43,7 +43,13 @@ import app.vaultstickies.data.Vault
 import app.vaultstickies.ui.MdLine
 import app.vaultstickies.ui.Paper
 import app.vaultstickies.ui.hostOf
-import app.vaultstickies.ui.plainMd
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Shared pieces for both widgets. */
 object Widgets {
@@ -77,18 +83,62 @@ object Widgets {
         else -> app.vaultstickies.R.drawable.paper_yellow
     }
 
-    /** Reloads every widget, e.g. after the app or a widget changed a note. */
-    suspend fun refreshAll(context: Context) {
+    const val TAG = "VaultStickiesWidget"
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var pending: Job? = null
+
+    /** How long typing must pause before widgets show it. */
+    private const val TYPING_PAUSE_MS = 3_000L
+
+    /** Refreshes the widgets once no further call came for a moment: for saves while typing. */
+    @Synchronized
+    fun refreshSoon(context: Context) {
+        val app = context.applicationContext
+        pending?.cancel()
+        pending = scope.launch {
+            delay(TYPING_PAUSE_MS)
+            refreshAll(app)
+        }
+    }
+
+    /**
+     * Updates the widgets whose content changed, e.g. after the app or a
+     * widget changed a note, and the [force]d one in any case.
+     */
+    suspend fun refreshAll(context: Context, force: GlanceId? = null) {
         val mgr = GlanceAppWidgetManager(context)
-        val rev = System.currentTimeMillis()
         for (w in listOf(NotesWidget(), SingleNoteWidget())) {
-            runCatching {
-                for (id in mgr.getGlanceIds(w.javaClass)) {
-                    updateAppWidgetState(context, id) { it[REV] = rev }
-                    w.update(context, id)
-                }
+            val ids = attempt("find widgets") { mgr.getGlanceIds(w.javaClass) } ?: continue
+            for (id in ids) attempt("refresh a widget") {
+                if (id != force && !w.changed(context, id)) return@attempt
+                updateAppWidgetState(context, id) { it[REV] = System.currentTimeMillis() }
+                w.update(context, id)
             }
         }
+    }
+
+    /** One widget's failure must not stop the others, but it is logged. */
+    private suspend fun <T> attempt(what: String, block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Couldn't $what", e)
+        null
+    }
+
+    // What each widget shows now, to leave it alone when that didn't change.
+
+    private fun shownPrefs(c: Context) = c.getSharedPreferences("widgets_shown", Context.MODE_PRIVATE)
+
+    fun shown(c: Context, appWidgetId: Int): Int? =
+        shownPrefs(c).run { if (contains("$appWidgetId")) getInt("$appWidgetId", 0) else null }
+
+    /** [content] is null when it isn't known what the widget shows. */
+    fun setShown(c: Context, appWidgetId: Int, content: Int?) {
+        if (shown(c, appWidgetId) == content) return
+        shownPrefs(c).edit().run { if (content == null) remove("$appWidgetId") else putInt("$appWidgetId", content) }.apply()
     }
 
     fun openNote(context: Context, id: String): Intent =
@@ -127,13 +177,14 @@ class ToggleTaskAction : ActionCallback {
         val id = parameters[KEY_NOTE] ?: return
         val line = parameters[KEY_LINE] ?: return
         runCatching { Vault.get(context).toggleTask(id, line, parameters[KEY_TEXT]) }
-        Widgets.refreshAll(context)
+        // Forced: the launcher has already flipped the box, also when the note didn't change.
+        Widgets.refreshAll(context, force = glanceId)
     }
 }
 
 class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        Widgets.refreshAll(context)
+        Widgets.refreshAll(context, force = glanceId)
     }
 }
 
@@ -147,7 +198,9 @@ fun WidgetLine(noteId: String, line: MdLine, p: Paper, size: Float = 13f) {
     val faint = Widgets.color(p.faint)
     val style = TextStyle(color = ink, fontSize = size.sp)
     when (line) {
-        is MdLine.Task -> Row(
+        is MdLine.Task -> if (line.text.length > WidgetFit.MAX_TASK) {
+            Text((if (line.done) "☑ " else "☐ ") + WidgetFit.text(line.text), style = style, maxLines = 3)
+        } else Row(
             GlanceModifier.fillMaxWidth().padding(start = (line.indent * 6).dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -159,7 +212,7 @@ fun WidgetLine(noteId: String, line: MdLine, p: Paper, size: Float = 13f) {
                 colors = CheckboxDefaults.colors(checkedColor = faint, uncheckedColor = faint),
             )
             Text(
-                plainMd(line.text),
+                WidgetFit.text(line.text),
                 style = TextStyle(
                     color = if (line.done) faint else ink,
                     fontSize = size.sp,
@@ -169,13 +222,13 @@ fun WidgetLine(noteId: String, line: MdLine, p: Paper, size: Float = 13f) {
                 modifier = GlanceModifier.defaultWeight(),
             )
         }
-        is MdLine.Bullet -> Text("•  " + plainMd(line.text), style = style, maxLines = 3, modifier = GlanceModifier.padding(start = (line.indent * 6).dp))
-        is MdLine.Numbered -> Text("${line.number}. " + plainMd(line.text), style = style, maxLines = 3)
-        is MdLine.Heading -> Text(plainMd(line.text), style = TextStyle(color = ink, fontSize = (size + 2).sp, fontWeight = FontWeight.Bold), maxLines = 2)
-        is MdLine.Link -> Text("🔗 " + line.title.ifEmpty { hostOf(line.url) }, style = TextStyle(color = ink, fontSize = size.sp, textDecoration = TextDecoration.Underline), maxLines = 1)
+        is MdLine.Bullet -> Text("•  " + WidgetFit.text(line.text), style = style, maxLines = 3, modifier = GlanceModifier.padding(start = (line.indent * 6).dp))
+        is MdLine.Numbered -> Text("${line.number}. " + WidgetFit.text(line.text), style = style, maxLines = 3)
+        is MdLine.Heading -> Text(WidgetFit.text(line.text), style = TextStyle(color = ink, fontSize = (size + 2).sp, fontWeight = FontWeight.Bold), maxLines = 2)
+        is MdLine.Link -> Text("🔗 " + line.title.ifEmpty { hostOf(line.url) }.take(WidgetFit.MAX_TEXT), style = TextStyle(color = ink, fontSize = size.sp, textDecoration = TextDecoration.Underline), maxLines = 1)
         is MdLine.Rule -> Spacer(GlanceModifier.height(6.dp))
         is MdLine.Blank -> Spacer(GlanceModifier.height(4.dp))
-        is MdLine.Text -> Text(plainMd(line.text), style = style, maxLines = 4)
+        is MdLine.Text -> Text(WidgetFit.text(line.text), style = style, maxLines = 4)
     }
 }
 
