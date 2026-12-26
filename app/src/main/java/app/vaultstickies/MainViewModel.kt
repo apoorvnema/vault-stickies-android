@@ -198,14 +198,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return notes.filter { it.body.contains(q, ignoreCase = true) || it.id.contains(q, ignoreCase = true) }
     }
 
-    /** Runs a change, then reloads the list and the widgets. Survives leaving the screen. */
-    private fun mutate(block: suspend () -> Unit) = viewModelScope.launch {
+    /**
+     * Runs a change, then reloads the list and the widgets. Survives leaving
+     * the screen. While [typing], the widgets wait until the typing stops.
+     */
+    private fun mutate(typing: Boolean = false, block: suspend () -> Unit) = viewModelScope.launch {
         withContext(NonCancellable) {
             runCatching { block() }.onFailure { error = it.message ?: "Something went wrong" }
             runCatching { notes = vault.list(); if (screen == Screen.Trash) trash = vault.listTrash() }
-            Widgets.refreshAll(getApplication())
+            if (typing) Widgets.refreshSoon(getApplication()) else Widgets.refreshAll(getApplication())
         }
     }
+
+    /** Shows the latest notes in the widgets now, e.g. when the app is left. */
+    fun refreshWidgets() = viewModelScope.launch { withContext(NonCancellable) { Widgets.refreshAll(getApplication()) } }
 
     fun openTrash() {
         screen = Screen.Trash
@@ -248,7 +254,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * Saves an editor's note. Creates the file for a new note once it has text;
      * on [finalize] (leaving the editor) a note created here and left empty is removed.
      */
-    fun saveNote(h: EditorHandle, body: String, color: String, pinned: Boolean, finalize: Boolean) = mutate {
+    fun saveNote(h: EditorHandle, body: String, color: String, pinned: Boolean, finalize: Boolean, typing: Boolean = false) = mutate(typing) {
         saveLock.withLock {
             val id = h.id
             if (id == null) {

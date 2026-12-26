@@ -244,7 +244,7 @@ class StickyService : LifecycleService(), SavedStateRegistryOwner, ViewModelStor
         fun body() = if (rawMode) raw.text.trimEnd() else state.body()
 
         /** Writes the note. A new sticky becomes a note once it has text. */
-        fun save(finalize: Boolean) {
+        fun save(finalize: Boolean, typing: Boolean = false) {
             if (!loaded) return
             val b = body(); val c = color
             if (!finalize && saved == (b to c)) return
@@ -270,7 +270,7 @@ class StickyService : LifecycleService(), SavedStateRegistryOwner, ViewModelStor
                         }
                     }.onFailure { toast("Couldn't save: ${it.message}") }
                 }
-                Widgets.refreshAll(this@StickyService)
+                if (typing) Widgets.refreshSoon(this@StickyService) else Widgets.refreshAll(this@StickyService)
             }
         }
 

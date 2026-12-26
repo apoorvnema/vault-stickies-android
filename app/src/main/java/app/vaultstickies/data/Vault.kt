@@ -63,6 +63,9 @@ class Vault private constructor(private val context: Context?, private val fixed
     private val tree: Uri? get() = prefs.getString("tree", null)?.let(Uri::parse)
     private val folderId: String? get() = prefs.getString("folder", null)
 
+    /** What was read before, so a listing only opens files that changed. */
+    private val cache by lazy { NoteCache(context?.let { File(it.filesDir, "notes.cache") }) }
+
     /** The app's own notes folder (`Android/data/<app>/files/Sticky`, or internal storage). */
     private val appDir: File get() = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "Sticky")
 
@@ -265,7 +268,7 @@ class Vault private constructor(private val context: Context?, private val fixed
     suspend fun list(): List<Note> = io { s ->
         val o = order
         val pos = o.withIndex().associate { it.value to it.index }
-        notes(s, s.root).mapNotNull { toNote(s, it) }
+        cache.notes(notes(s, s.root)) { toNote(s, it) }
             .sortedWith { a, b ->
                 val x = pos[a.id]; val y = pos[b.id]
                 when {

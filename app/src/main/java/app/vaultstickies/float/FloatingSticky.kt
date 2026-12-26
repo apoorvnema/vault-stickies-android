@@ -72,7 +72,7 @@ internal fun FloatingSticky(s: StickyService.Sticky) {
         if (!s.loaded) return@LaunchedEffect
         snapshotFlow { s.body() to s.color }.collectLatest {
             delay(800)
-            s.save(finalize = false)
+            s.save(finalize = false, typing = true)
         }
     }
 
